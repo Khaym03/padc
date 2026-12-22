@@ -2,21 +2,86 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/Khaym03/padc/internal/config"
+	"github.com/Khaym03/padc/internal/service"
 	"github.com/Khaym03/padc/internal/version"
 )
 
+// serviceOverrides carries per-command flag overrides passed when constructing a Service.
+type serviceOverrides struct {
+	outDir          string
+	workspaceDir    string
+	debuggerTempDir string
+	noDebuggerTemp  bool
+}
+
 // Options holds shared flags and I/O streams injected into CLI commands.
 type Options struct {
-	JSON bool
-	Out  io.Writer
-	Err  io.Writer
+	JSON           bool
+	In             io.Reader
+	Out            io.Writer
+	Err            io.Writer
+	ServiceFactory func(cfg config.Config, ov serviceOverrides) *service.Service
+}
+
+func (o *Options) newService(ov serviceOverrides) (*service.Service, error) {
+	cfg := config.Default()
+	if cfgPath, err := config.DefaultPath(); err == nil {
+		loaded, err := config.Load(cfgPath)
+		if err != nil {
+			return nil, err
+		}
+		cfg = loaded
+	}
+
+	if o.ServiceFactory != nil {
+		return o.ServiceFactory(cfg, ov), nil
+	}
+
+	sopts := service.DefaultOptions()
+	if strings.TrimSpace(ov.outDir) != "" {
+		sopts.FlowsDir = ov.outDir
+	} else if strings.TrimSpace(cfg.FlowsDir) != "" {
+		sopts.FlowsDir = cfg.FlowsDir
+	}
+	if ov.noDebuggerTemp {
+		sopts.IncludeDebuggerTemp = false
+	}
+	if strings.TrimSpace(ov.workspaceDir) != "" {
+		dirs := []string{ov.workspaceDir}
+		if !ov.noDebuggerTemp && strings.TrimSpace(ov.debuggerTempDir) != "" {
+			dirs = append(dirs, ov.debuggerTempDir)
+		}
+		sopts.WorkspaceDirs = dirs
+	} else if strings.TrimSpace(ov.debuggerTempDir) != "" {
+		sopts.WorkspaceDirs = []string{ov.debuggerTempDir}
+	}
+
+	return service.New(sopts), nil
+}
+
+// writeJSON encodes v as clean indented JSON without HTML escaping or ANSI codes.
+func writeJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func addSourceFlags(cmd *cobra.Command, ov *serviceOverrides) {
+	cmd.Flags().StringVar(&ov.outDir, "out", "", "Directory for exported flows (defaults to config flows_dir)")
+	cmd.Flags().StringVar(&ov.workspaceDir, "workspace", "", "Override PAD Console\\Workspace directory")
+	cmd.Flags().StringVar(&ov.debuggerTempDir, "debugger-temp", "", "Override PADDebuggerTemp directory")
+	cmd.Flags().BoolVar(&ov.noDebuggerTemp, "no-debugger-temp", false, "Ignore %TEMP%\\PADDebuggerTemp")
 }
 
 // NewRootCmd constructs the root padc command tree.
@@ -53,17 +118,31 @@ func NewRootCmd(opts *Options) *cobra.Command {
 		return UsageError(err)
 	})
 
-	root.AddCommand(newVersionCmd(opts))
+	root.AddCommand(
+		newVersionCmd(opts),
+		newListCmd(opts),
+		newExportCmd(opts),
+		newStatusCmd(opts),
+		newWatchCmd(opts),
+		newClipCmd(opts),
+		newLearnCmd(opts),
+		newConnectionsCmd(opts),
+		newAliasCmd(opts),
+	)
 
 	return root
 }
 
 // Execute runs the padc CLI with the provided args and streams, returning the process exit code.
 func Execute(args []string, stdout, stderr io.Writer) int {
-	opts := &Options{
+	return executeWithOptions(args, &Options{
+		In:  os.Stdin,
 		Out: stdout,
 		Err: stderr,
-	}
+	})
+}
+
+func executeWithOptions(args []string, opts *Options) int {
 	root := NewRootCmd(opts)
 	root.SetArgs(args)
 
@@ -76,16 +155,16 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	asJSON := opts.JSON || slices.Contains(args, "--json")
 
 	if coded, ok := errors.AsType[*CodedError](err); ok {
-		writeError(stderr, asJSON, coded.Kind, coded.Err)
+		writeError(opts.Err, asJSON, coded.Kind, coded.Err)
 		return coded.Code
 	}
 
 	if isCobraUsageError(err) {
-		writeError(stderr, asJSON, "usage_error", err)
+		writeError(opts.Err, asJSON, "usage_error", err)
 		return ExitUsage
 	}
 
-	writeError(stderr, asJSON, "domain_error", err)
+	writeError(opts.Err, asJSON, "domain_error", err)
 	return ExitError
 }
 
