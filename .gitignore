@@ -1,0 +1,16 @@
+# Build and test artifacts
+bin/
+build/
+coverage.out
+.env
+
+# Windows packaging and WiX v5 artifacts
+*.exe
+*.syso
+*.msi
+*.wixpdb
+*.wixobj
+*.cab
+*.log
+packaging/windows/bin/
+packaging/windows/obj/
