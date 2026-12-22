@@ -53,12 +53,22 @@ type KBConfig struct {
 	CacheDir         string `toml:"cache_dir" json:"cache_dir"`
 }
 
+// DefaultFlowsDirPath returns the default per-user flows directory (%USERPROFILE%\.padc\flows),
+// falling back to DefaultFlowsDir if the user home directory cannot be resolved.
+func DefaultFlowsDirPath() string {
+	dir, err := DefaultDir()
+	if err != nil {
+		return DefaultFlowsDir
+	}
+	return filepath.Join(dir, "flows")
+}
+
 // Default returns the canonical default configuration.
 func Default() Config {
 	return Config{
 		Theme:           DefaultTheme,
 		Density:         DefaultDensity,
-		FlowsDir:        DefaultFlowsDir,
+		FlowsDir:        DefaultFlowsDirPath(),
 		WatchIntervalMS: DefaultWatchIntervalMS,
 		StrictCheck:     false,
 		KB: KBConfig{

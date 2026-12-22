@@ -14,6 +14,7 @@ import (
 
 	"github.com/Khaym03/padc/internal/clipboard"
 	"github.com/Khaym03/padc/internal/clippack"
+	"github.com/Khaym03/padc/internal/config"
 	"github.com/Khaym03/padc/internal/exporter"
 	"github.com/Khaym03/padc/internal/kb"
 	"github.com/Khaym03/padc/internal/robin"
@@ -60,7 +61,7 @@ type Options struct {
 // DefaultOptions returns standard Options pointing at the local PAD directories and %USERPROFILE%\.padc.
 func DefaultOptions() Options {
 	return Options{
-		FlowsDir:              DefaultFlowsDir,
+		FlowsDir:              config.DefaultFlowsDirPath(),
 		IncludeDebuggerTemp:   true,
 		GlobalNamesPath:       workspace.DefaultGlobalNamesPath(),
 		LocalNamesPath:        DefaultLocalNamesFile,
@@ -89,7 +90,7 @@ func (s *Service) loadKB() (*kb.Index, error) {
 // New constructs a Service with sensible defaults filled for omitted fields.
 func New(opts Options) *Service {
 	if strings.TrimSpace(opts.FlowsDir) == "" {
-		opts.FlowsDir = DefaultFlowsDir
+		opts.FlowsDir = config.DefaultFlowsDirPath()
 	}
 	if opts.LocalNamesPath == "" {
 		opts.LocalNamesPath = DefaultLocalNamesFile

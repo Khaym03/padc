@@ -159,3 +159,15 @@ func TestDefaultPathHonorsEnvOverride(t *testing.T) {
 		t.Fatalf("DefaultPath() = %q, want %q", got, custom)
 	}
 }
+
+func TestDefaultFlowsDirUsesPadcHome(t *testing.T) {
+	got := Default().FlowsDir
+	want := DefaultFlowsDirPath()
+	if got != want {
+		t.Fatalf("Default().FlowsDir = %q, want %q", got, want)
+	}
+	suffix := filepath.Join(".padc", "flows")
+	if !strings.HasSuffix(got, suffix) {
+		t.Fatalf("Default().FlowsDir = %q, want suffix %q", got, suffix)
+	}
+}
