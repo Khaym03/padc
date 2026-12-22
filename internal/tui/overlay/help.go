@@ -46,6 +46,7 @@ func (Help) View(width, height int, st theme.Styles) string {
 			rows: [][2]string{
 				{"yy / yb / yn", "Clip unit · Day-0 bootstrap · Next modified"},
 				{"L / e / E", "Learn from PAD Ctrl+C · Export selected · Export all"},
+				{"r", "Rename / alias selected project (persists to ~/.padc/names.json)"},
 				{"c / x / u", "Re-run 3-layer check · Copy AI Context Pack · Update KB"},
 				{"v / V", "Toggle visual multi-select"},
 			},

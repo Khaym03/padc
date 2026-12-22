@@ -141,4 +141,23 @@ func TestAppNavigationChordsOverlaysAndConfigHotReload(t *testing.T) {
 	if !app.flows.InFlowList() {
 		t.Fatal("expected Esc to return to Projects / Flows list")
 	}
+
+	// Rename modal via 'r' -> type new name -> Enter -> executes RenameFlow cmd cleanly.
+	app.Update(key("r"))
+	if app.overlay != overlayInput || !strings.Contains(app.View().Content, "Rename / Alias Project") {
+		t.Fatal("expected rename input modal to open on 'r'")
+	}
+	app.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	for _, ch := range []string{"P", "e", "d", "i", "d", "o", "s"} {
+		app.Update(key(ch))
+	}
+	_, cmd := app.Update(key("enter"))
+	if app.overlay != overlayNone || cmd == nil {
+		t.Fatalf("expected rename submit to close overlay and return tea.Cmd, overlay=%v cmd=%v", app.overlay, cmd)
+	}
+	resMsg := cmd()
+	app.Update(resMsg)
+	if _, err := os.Stat(filepath.Join(flowsDir, "Pedidos", "Main.robin")); err != nil {
+		t.Fatalf("expected renamed flow dir Pedidos on disk: %v", err)
+	}
 }

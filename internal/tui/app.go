@@ -43,6 +43,7 @@ const (
 	overlayHelp
 	overlayTheme
 	overlayConfirm
+	overlayInput
 )
 
 type flashKind int
@@ -68,9 +69,10 @@ type refreshDoneMsg struct {
 }
 
 type actionResultMsg struct {
-	kind    flashKind
-	text    string
-	refresh bool
+	kind          flashKind
+	text          string
+	refresh       bool
+	newActiveFlow string
 }
 
 // App is the root Bubble Tea v2 model for padc.
@@ -98,6 +100,7 @@ type App struct {
 	help    overlay.Help
 	picker  *overlay.ThemePicker
 	confirm overlay.Confirm
+	input   *overlay.Input
 
 	searching bool
 	searchBuf string
@@ -281,6 +284,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case actionResultMsg:
 		a.setFlash(m.kind, m.text)
+		if m.newActiveFlow != "" && !a.flows.InFlowList() {
+			a.flows.SetActiveFlow(m.newActiveFlow)
+		}
 		if m.refresh {
 			return a, a.refreshAllCmd("")
 		}
@@ -333,6 +339,24 @@ func (a *App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			a.overlay = overlayNone
 			if confirmed {
 				return a.dispatchCommandID(id)
+			}
+		}
+		return a, nil
+	case overlayInput:
+		val, submitted, closed := a.input.Update(msg)
+		if closed {
+			id := a.input.ID
+			target := a.input.Target
+			a.overlay = overlayNone
+			a.input = nil
+			if submitted {
+				if val == "" {
+					a.setFlash(flashInfo, "rename canceled (empty name)")
+					return a, nil
+				}
+				if id == "rename_flow" {
+					return a, a.renameFlowCmd(target, val)
+				}
 			}
 		}
 		return a, nil
@@ -507,6 +531,9 @@ func (a *App) dispatchAction(res keymap.Result) (tea.Model, tea.Cmd) {
 		return a, a.refreshAllCmd("")
 	case keymap.ActionBuildContext:
 		return a, a.contextCmd()
+	case keymap.ActionRenameFlow:
+		a.openRenameModal()
+		return a, nil
 	case keymap.ActionUpdateKB:
 		a.confirm = overlay.Confirm{
 			ID:      "kb_update_confirm",
@@ -546,6 +573,9 @@ func (a *App) dispatchCommandID(id string) (tea.Model, tea.Cmd) {
 		return a, a.refreshAllCmd("")
 	case "context":
 		return a, a.contextCmd()
+	case "rename":
+		a.openRenameModal()
+		return a, nil
 	case "theme":
 		a.picker = overlay.NewThemePicker(a.cfg.Theme)
 		a.overlay = overlayTheme
@@ -696,6 +726,58 @@ func (a *App) exportCmd(all bool) tea.Cmd {
 	}
 }
 
+func (a *App) openRenameModal() {
+	target := a.flows.SelectedFlowName()
+	if target == "" {
+		a.setFlash(flashInfo, "no project selected to rename")
+		return
+	}
+	initial := target
+	placeholder := "Enter friendly project name..."
+	if looksLikeGUID(target) {
+		// Avoid making the user backspace a 36-char GUID.
+		initial = ""
+		placeholder = target
+	}
+	a.input = overlay.NewInput(
+		"rename_flow",
+		"Rename / Alias Project",
+		"Current: "+target+" (saves alias to ~/.padc/names.json)",
+		target,
+		initial,
+		placeholder,
+	)
+	a.overlay = overlayInput
+}
+
+func (a *App) renameFlowCmd(flow, newName string) tea.Cmd {
+	svc := a.svc
+	flowsDir := a.cfg.FlowsDir
+	return func() tea.Msg {
+		rep, err := svc.RenameFlow(service.RenameFlowRequest{
+			Flow:    flow,
+			NewName: newName,
+			OutDir:  flowsDir,
+		})
+		if err != nil {
+			return actionResultMsg{kind: flashError, text: "rename failed: " + err.Error()}
+		}
+		return actionResultMsg{
+			kind:          flashSuccess,
+			text:          fmt.Sprintf("renamed %q -> %q (alias saved)", rep.OldName, rep.NewName),
+			refresh:       true,
+			newActiveFlow: rep.FolderName,
+		}
+	}
+}
+
+func looksLikeGUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	return s[8] == '-' && s[13] == '-' && s[18] == '-' && s[23] == '-'
+}
+
 func (a *App) contextCmd() tea.Cmd {
 	svc := a.svc
 	flowsDir := a.cfg.FlowsDir
@@ -748,6 +830,8 @@ func (a *App) View() tea.View {
 		body = a.picker.View(a.width, bh, st)
 	case overlayConfirm:
 		body = a.confirm.View(a.width, bh, st)
+	case overlayInput:
+		body = a.input.View(a.width, bh, st)
 	default:
 		switch a.tab {
 		case TabFlows:
@@ -830,6 +914,7 @@ func paletteCommands() []overlay.Command {
 		{ID: "clip_bootstrap", Label: "Clip Day-0 bootstrap", Shortcut: "yb", Category: "Sync"},
 		{ID: "learn", Label: "Learn from PAD Ctrl+C", Shortcut: "L", Category: "Sync"},
 		{ID: "export_all", Label: "Export all PAD flows", Shortcut: "E", Category: "Sync"},
+		{ID: "rename", Label: "Rename / alias project", Shortcut: "r", Category: "Sync"},
 		{ID: "check", Label: "Re-run 3-layer check", Shortcut: "c", Category: "Check"},
 		{ID: "context", Label: "Copy AI Context Pack", Shortcut: "x", Category: "KB"},
 		{ID: "theme", Label: "Switch theme", Shortcut: "T", Category: "UI"},

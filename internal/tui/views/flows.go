@@ -179,6 +179,14 @@ func (v *FlowsView) ActiveFlow() string {
 	return v.activeFlow
 }
 
+// SetActiveFlow selects a specific flow by folder name (used after renaming an active flow).
+func (v *FlowsView) SetActiveFlow(name string) {
+	v.activeFlow = name
+	v.userBackedOut = false
+	v.refilter()
+	v.loadPreview()
+}
+
 // SelectedFlowName returns the active flow name, or the highlighted flow name in the flow list.
 func (v *FlowsView) SelectedFlowName() string {
 	if v.activeFlow != "" {
@@ -641,7 +649,7 @@ func (v *FlowsView) renderRight(w, h int, focused bool, st theme.Styles) string 
 			st.DetailKey.Render("state:"), BadgeForState(g.State, st))
 		fmt.Fprintf(&b, "  %s %dE %dW  (mod=%d cnf=%d out=%d)\n",
 			st.DetailKey.Render("check:  "), g.ErrorCount, g.WarningCount, g.ModifiedCnt, g.ConflictCnt, g.OutdatedCnt)
-		b.WriteString("  " + st.ActionBarStyle.Render("Enter open subflows · e export · E export all · L learn · c check") + "\n")
+		b.WriteString("  " + st.ActionBarStyle.Render("Enter open subflows · r rename/alias · e export · E export all · L learn · c check") + "\n")
 		return strings.TrimRight(b.String(), "\n")
 	}
 
@@ -661,7 +669,7 @@ func (v *FlowsView) renderRight(w, h int, focused bool, st theme.Styles) string 
 		st.DetailKey.Render("file:"), st.DetailValue.Render(row.RelPath),
 		st.DetailKey.Render("state:"), BadgeForState(row.State, st),
 		st.DetailKey.Render("check:"), row.ErrorCount, row.WarningCount)
-	b.WriteString("  " + st.ActionBarStyle.Render("Esc flows · yy clip · yb bootstrap · yn next modified · L learn · e export") + "\n")
+	b.WriteString("  " + st.ActionBarStyle.Render("Esc flows · r rename · yy clip · yb bootstrap · yn next modified · L learn · e export") + "\n")
 	b.WriteString(st.Hairline.Render(strings.Repeat("─", max(10, w-2))) + "\n")
 
 	avail := max(1, h-5)

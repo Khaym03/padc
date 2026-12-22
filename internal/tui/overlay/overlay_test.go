@@ -72,3 +72,19 @@ func TestThemePickerAndConfirm(t *testing.T) {
 		t.Fatalf("expected confirm cancel, got ok=%v closed=%v", ok, closed)
 	}
 }
+
+func TestInputOverlay(t *testing.T) {
+	in := NewInput("rename_flow", "Rename", "Current: old", "old", "old", "")
+	in.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	if in.Value != "" {
+		t.Fatalf("expected Ctrl-U to clear input, got %q", in.Value)
+	}
+	in.Update(keyPress("D", 'D'))
+	in.Update(keyPress("3", '3'))
+	in.Update(keyPress("6", '6'))
+	in.Update(keyPress("5", '5'))
+	val, submitted, closed := in.Update(keyPress("", tea.KeyEnter))
+	if !submitted || !closed || val != "D365" {
+		t.Fatalf("expected submit D365, got val=%q submitted=%v closed=%v", val, submitted, closed)
+	}
+}

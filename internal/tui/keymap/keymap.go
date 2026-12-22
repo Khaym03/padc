@@ -57,6 +57,7 @@ const (
 	ActionRunCheck
 	ActionBuildContext
 	ActionUpdateKB
+	ActionRenameFlow
 	ActionActivate
 	ActionFilterErrors
 	ActionFilterModified
@@ -278,6 +279,8 @@ func (e *Engine) Handle(key string) Result {
 		return res(ActionBuildContext)
 	case "u":
 		return res(ActionUpdateKB)
+	case "r":
+		return res(ActionRenameFlow)
 	case "enter":
 		return res(ActionActivate)
 	case "q", "ctrl+c":
