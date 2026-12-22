@@ -10,9 +10,12 @@ import (
 	"slices"
 	"strings"
 
+	"sync"
+
 	"github.com/Khaym03/padc/internal/clipboard"
 	"github.com/Khaym03/padc/internal/clippack"
 	"github.com/Khaym03/padc/internal/exporter"
+	"github.com/Khaym03/padc/internal/kb"
 	"github.com/Khaym03/padc/internal/robin"
 	"github.com/Khaym03/padc/internal/workspace"
 )
@@ -49,6 +52,8 @@ type Options struct {
 	LocalNamesPath        string
 	GlobalConnectionsPath string
 	LocalConnectionsPath  string
+	KBCacheDir            string
+	KBBaseURL             string
 	Clipboard             Clipboard
 }
 
@@ -61,13 +66,24 @@ func DefaultOptions() Options {
 		LocalNamesPath:        DefaultLocalNamesFile,
 		GlobalConnectionsPath: workspace.DefaultGlobalConnectionsPath(),
 		LocalConnectionsPath:  DefaultLocalConnectionsFile,
+		KBCacheDir:            kb.DefaultCacheDir(),
 		Clipboard:             nativeClipboard{},
 	}
 }
 
 // Service exposes padc's headless domain operations.
 type Service struct {
-	opts Options
+	opts   Options
+	kbOnce sync.Once
+	kbIdx  *kb.Index
+	kbErr  error
+}
+
+func (s *Service) loadKB() (*kb.Index, error) {
+	s.kbOnce.Do(func() {
+		s.kbIdx, s.kbErr = kb.Load(s.opts.KBCacheDir)
+	})
+	return s.kbIdx, s.kbErr
 }
 
 // New constructs a Service with sensible defaults filled for omitted fields.
