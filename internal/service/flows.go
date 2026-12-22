@@ -1,0 +1,321 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Khaym03/padc/internal/exporter"
+	"github.com/Khaym03/padc/internal/robin"
+	"github.com/Khaym03/padc/internal/watcher"
+	"github.com/Khaym03/padc/internal/workspace"
+)
+
+// UnitState describes the synchronization state of an exported Robin unit.
+type UnitState string
+
+const (
+	StateSynced   UnitState = "SYNCED"
+	StateModified UnitState = "MODIFIED"
+	StateConflict UnitState = "CONFLICT"
+	StateOutdated UnitState = "OUTDATED"
+	StateNew      UnitState = "NEW"
+)
+
+// ListRequest filters flows discovered from local PAD directories.
+type ListRequest struct {
+	Flow   string
+	OutDir string // Optional exported flows directory hint used for alias lookup
+}
+
+// FlowListItem describes a discovered local PAD flow.
+type FlowListItem struct {
+	FlowName     string `json:"flow_name"`
+	FlowID       string `json:"flow_id"`
+	ETag         string `json:"etag,omitempty"`
+	Subflows     int    `json:"subflows"`
+	Arguments    int    `json:"arguments"`
+	Lines        int    `json:"lines"`
+	ScriptSource string `json:"script_source"`
+	ModTime      string `json:"mod_time"`
+}
+
+// List discovers locally cached PAD flows across Console\Workspace and PADDebuggerTemp.
+func (s *Service) List(req ListRequest) ([]FlowListItem, error) {
+	outHint := s.effectiveFlowsDir(req.OutDir)
+	snaps, err := s.discoverFiltered(outHint, req.Flow)
+	if err != nil {
+		return nil, err
+	}
+
+	items := make([]FlowListItem, 0, len(snaps))
+	for _, snap := range snaps {
+		parsed := robin.Parse(snap.Script)
+		argCount := len(parsed.Arguments)
+		if snap.PData != nil && len(snap.PData.Arguments) > 0 {
+			argCount = len(snap.PData.Arguments)
+		}
+		item := FlowListItem{
+			FlowName:     snap.FlowName,
+			FlowID:       snap.FlowID,
+			Subflows:     len(parsed.Subflows),
+			Arguments:    argCount,
+			Lines:        countLines(parsed.Raw),
+			ScriptSource: snap.ScriptSource,
+			ModTime:      snap.ModTime.UTC().Format(time.RFC3339),
+		}
+		if snap.PData != nil {
+			item.ETag = snap.PData.ETag
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// ExportRequest configures a flow export from local PAD directories.
+type ExportRequest struct {
+	Flow   string
+	OutDir string
+	Clean  bool
+	Force  bool
+}
+
+// ExportReport aggregates the outcome of exporting one or more flows.
+type ExportReport struct {
+	OutDir         string                `json:"out_dir"`
+	Flows          []exporter.FlowResult `json:"flows"`
+	TotalWritten   int                   `json:"total_written"`
+	TotalSkipped   int                   `json:"total_skipped"`
+	TotalRemoved   int                   `json:"total_removed"`
+	TotalConflicts int                   `json:"total_conflicts"`
+}
+
+// Export writes discovered PAD flows to disk while protecting locally edited .robin units unless Force is true.
+func (s *Service) Export(req ExportRequest) (ExportReport, error) {
+	outDir := s.effectiveFlowsDir(req.OutDir)
+	snaps, err := s.discoverFiltered(outDir, req.Flow)
+	if err != nil {
+		return ExportReport{}, err
+	}
+	if len(snaps) == 0 {
+		if strings.TrimSpace(req.Flow) != "" {
+			return ExportReport{}, fmt.Errorf("no local PAD flows matched %q", req.Flow)
+		}
+		dirs, _ := s.searchDirs()
+		return ExportReport{}, fmt.Errorf("no local PAD flows found in %s", strings.Join(dirs, ", "))
+	}
+
+	results, err := exporter.ExportAll(snaps, exporter.Options{
+		OutDir: outDir,
+		Clean:  req.Clean,
+		Force:  req.Force,
+	})
+	if err != nil {
+		return ExportReport{}, err
+	}
+
+	report := ExportReport{
+		OutDir: outDir,
+		Flows:  results,
+	}
+	for _, r := range results {
+		report.TotalWritten += r.FilesWritten
+		report.TotalSkipped += r.FilesSkipped
+		report.TotalRemoved += r.FilesRemoved
+		report.TotalConflicts += len(r.Conflicts)
+	}
+	return report, nil
+}
+
+// StatusRequest filters exported flows for sync status inspection.
+type StatusRequest struct {
+	Flow   string
+	OutDir string
+}
+
+// UnitStatus reports the sync state of a single exported Robin unit.
+type UnitStatus struct {
+	Name    string    `json:"name"`
+	RelPath string    `json:"rel_path"`
+	State   UnitState `json:"state"`
+	Hint    string    `json:"hint,omitempty"`
+}
+
+// FlowStatus groups unit sync states for an exported flow folder.
+type FlowStatus struct {
+	FlowID   string       `json:"flow_id,omitempty"`
+	FlowName string       `json:"flow_name"`
+	Dir      string       `json:"dir"`
+	Units    []UnitStatus `json:"units"`
+}
+
+// StatusSummary aggregates unit counts by state across all inspected flows.
+type StatusSummary struct {
+	Synced   int `json:"synced"`
+	Modified int `json:"modified"`
+	Conflict int `json:"conflict"`
+	Outdated int `json:"outdated"`
+	New      int `json:"new"`
+}
+
+// StatusReport summarizes sync status across one or more exported flows.
+type StatusReport struct {
+	OutDir  string        `json:"out_dir"`
+	Flows   []FlowStatus  `json:"flows"`
+	Summary StatusSummary `json:"summary"`
+}
+
+// Status compares exported Robin units against .pad/sync-state.json and live PAD snapshots.
+func (s *Service) Status(req StatusRequest) (StatusReport, error) {
+	outDir := s.effectiveFlowsDir(req.OutDir)
+	flowDirs, err := resolveExportedFlowDirs(outDir, req.Flow)
+	if err != nil {
+		return StatusReport{}, fmt.Errorf("read flows directory %q: %w", outDir, err)
+	}
+
+	liveByID := make(map[string]workspace.FlowSnapshot)
+	if wsDirs, err := s.searchDirs(); err == nil {
+		if snaps, err := workspace.DiscoverMulti(wsDirs, nil); err == nil {
+			for _, snap := range snaps {
+				liveByID[strings.ToLower(strings.TrimSpace(snap.FlowID))] = snap
+			}
+		}
+	}
+
+	report := StatusReport{
+		OutDir: outDir,
+		Flows:  make([]FlowStatus, 0, len(flowDirs)),
+	}
+
+	for _, fd := range flowDirs {
+		flowName := filepath.Base(fd)
+		fs := FlowStatus{
+			FlowName: flowName,
+			Dir:      fd,
+			Units:    []UnitStatus{},
+		}
+
+		syncState := exporter.LoadSyncState(fd)
+		var liveUnits map[string]string
+		if meta, err := readFlowMetaFile(fd); err == nil {
+			fs.FlowID = meta.FlowID
+			if meta.FlowID != "" {
+				if snap, ok := liveByID[strings.ToLower(strings.TrimSpace(meta.FlowID))]; ok {
+					parsed := robin.Parse(snap.Script)
+					liveUnits = map[string]string{
+						"main.robin": exporter.HashContent([]byte(parsed.Main)),
+					}
+					for _, sf := range parsed.Subflows {
+						san := exporter.SanitizeFileName(sf.Name, sf.Name)
+						liveUnits[strings.ToLower("subflows/"+san+".robin")] = exporter.HashContent([]byte(sf.Body))
+					}
+				}
+			}
+		}
+
+		for _, u := range listExportedUnits(fd) {
+			raw, err := os.ReadFile(u.Path)
+			if err != nil {
+				continue
+			}
+			diskHash := exporter.HashContent(raw)
+			syncedHash, hasSynced := syncState.UnitHashes[u.RelPath]
+			liveHash, hasLive := liveUnits[strings.ToLower(u.RelPath)]
+
+			localEdited := hasSynced && diskHash != syncedHash
+			padChanged := hasLive && hasSynced && liveHash != syncedHash
+			if !hasSynced && hasLive && diskHash != liveHash {
+				localEdited = true
+			}
+
+			us := UnitStatus{
+				Name:    u.Name,
+				RelPath: u.RelPath,
+			}
+			switch {
+			case !hasSynced && !hasLive:
+				us.State = StateNew
+				us.Hint = fmt.Sprintf("padc clip %q %q", flowName, u.Name)
+				report.Summary.New++
+			case localEdited && padChanged && diskHash != liveHash:
+				us.State = StateConflict
+				us.Hint = fmt.Sprintf("padc clip %q %q or padc export %q --force", flowName, u.Name, flowName)
+				report.Summary.Conflict++
+			case localEdited && (!hasLive || diskHash != liveHash):
+				us.State = StateModified
+				us.Hint = fmt.Sprintf("padc clip %q %q", flowName, u.Name)
+				report.Summary.Modified++
+			case padChanged && diskHash != liveHash:
+				us.State = StateOutdated
+				us.Hint = fmt.Sprintf("padc export %q", flowName)
+				report.Summary.Outdated++
+			default:
+				us.State = StateSynced
+				report.Summary.Synced++
+			}
+			fs.Units = append(fs.Units, us)
+		}
+
+		report.Flows = append(report.Flows, fs)
+	}
+
+	return report, nil
+}
+
+// WatchRequest configures live watching and auto-exporting of local PAD directories.
+type WatchRequest struct {
+	Flow     string
+	OutDir   string
+	Clean    bool
+	Force    bool
+	Debounce time.Duration
+}
+
+// WatchEvent is emitted by Watch on the initial sync and after every detected PAD change.
+type WatchEvent struct {
+	Timestamp string        `json:"timestamp"`
+	Trigger   string        `json:"trigger"`
+	Report    *ExportReport `json:"report,omitempty"`
+	Error     string        `json:"error,omitempty"`
+}
+
+// Watch performs an initial export and then monitors PAD local directories for changes until ctx is canceled.
+func (s *Service) Watch(ctx context.Context, req WatchRequest, onEvent func(WatchEvent)) error {
+	dirs, err := s.searchDirs()
+	if err != nil {
+		return err
+	}
+	if req.Debounce <= 0 {
+		req.Debounce = 250 * time.Millisecond
+	}
+
+	runSync := func(trigger string) {
+		report, err := s.Export(ExportRequest{
+			Flow:   req.Flow,
+			OutDir: req.OutDir,
+			Clean:  req.Clean,
+			Force:  req.Force,
+		})
+		ev := WatchEvent{
+			Timestamp: time.Now().UTC().Format(time.RFC3339),
+			Trigger:   trigger,
+		}
+		if err != nil {
+			ev.Error = err.Error()
+		} else {
+			ev.Report = &report
+		}
+		if onEvent != nil {
+			onEvent(ev)
+		}
+	}
+
+	runSync("initial")
+
+	return watcher.WatchMulti(ctx, dirs, req.Debounce, func() {
+		runSync("change")
+	})
+}
