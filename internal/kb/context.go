@@ -1,0 +1,200 @@
+package kb
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/Khaym03/padc/internal/robin"
+)
+
+// ContextInput configures building a compact AI Context Pack for a flow.
+type ContextInput struct {
+	Modules         []string
+	FlowName        string
+	FlowID          string
+	SummaryMarkdown string
+}
+
+// ContextPack holds the rendered AI Context Pack and metadata.
+type ContextPack struct {
+	FlowName    string   `json:"flow_name,omitempty"`
+	FlowID      string   `json:"flow_id,omitempty"`
+	KBVersion   string   `json:"kb_version"`
+	PADBuild    string   `json:"pad_build"`
+	Modules     []string `json:"modules"`
+	ActionCount int      `json:"action_count"`
+	TypeCount   int      `json:"type_count"`
+	Bytes       int      `json:"bytes"`
+	Markdown    string   `json:"markdown,omitempty"`
+}
+
+// DetectModules scans Classic Robin scripts and returns sorted, deduplicated KB module names referenced.
+func (idx *Index) DetectModules(scripts []string) []string {
+	seen := make(map[string]string)
+	for _, script := range scripts {
+		scan := robin.Scan(script)
+		for _, st := range scan.Statements {
+			if st.Comment {
+				continue
+			}
+			stmt := strings.TrimSpace(st.Bare)
+			if after, ok := strings.CutPrefix(stmt, "DISABLE "); ok {
+				stmt = strings.TrimSpace(after)
+			}
+			action := robin.ParseAction(stmt)
+			if action.ID == "" {
+				continue
+			}
+			mod, _, ok := strings.Cut(action.ID, ".")
+			if !ok {
+				continue
+			}
+			key := strings.ToLower(mod)
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			if acts := idx.byModule[key]; len(acts) > 0 {
+				seen[key] = acts[0].Module
+			}
+		}
+	}
+
+	out := make([]string, 0, len(seen))
+	for _, name := range seen {
+		out = append(out, name)
+	}
+	slices.SortFunc(out, func(a, b string) int {
+		return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+	})
+	return out
+}
+
+// BuildContext generates a compact Markdown AI Context Pack combining template-filler rules,
+// relevant TypeReference entries, selected KB modules, and project grounding from flow.summary.md.
+func (idx *Index) BuildContext(in ContextInput) ContextPack {
+	resolvedMods := make([]string, 0, len(in.Modules))
+	seenMod := make(map[string]struct{})
+	for _, m := range in.Modules {
+		key := strings.ToLower(strings.TrimSpace(m))
+		if key == "" {
+			continue
+		}
+		if _, dup := seenMod[key]; dup {
+			continue
+		}
+		if acts := idx.byModule[key]; len(acts) > 0 {
+			seenMod[key] = struct{}{}
+			resolvedMods = append(resolvedMods, acts[0].Module)
+		}
+	}
+	slices.SortFunc(resolvedMods, func(a, b string) int {
+		return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+	})
+
+	usedTypes := make(map[string]struct{})
+	actionCount := 0
+	for _, m := range resolvedMods {
+		for _, a := range idx.byModule[strings.ToLower(m)] {
+			actionCount++
+			for _, p := range a.InputParams {
+				usedTypes[strings.ToLower(p.Type)] = struct{}{}
+			}
+			for _, p := range a.OutputParams {
+				usedTypes[strings.ToLower(p.Type)] = struct{}{}
+			}
+		}
+	}
+
+	matchedTypes := make([]TypeEntry, 0, len(usedTypes))
+	for _, te := range idx.typeRef.Types {
+		if _, ok := usedTypes[strings.ToLower(te.Type)]; ok || strings.EqualFold(te.Category, "value") {
+			matchedTypes = append(matchedTypes, te)
+		}
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "# padc AI Context Pack — Classic Robin\n\n")
+	if in.FlowName != "" {
+		fmt.Fprintf(&b, "- **Flow:** `%s`\n", in.FlowName)
+	}
+	if in.FlowID != "" {
+		fmt.Fprintf(&b, "- **Flow ID:** `%s`\n", in.FlowID)
+	}
+	fmt.Fprintf(&b, "- **Action KB:** `v%s` (PAD build `%s`, source `%s`)\n", idx.info.Version, idx.info.PADBuild, idx.info.Source)
+	if len(resolvedMods) > 0 {
+		fmt.Fprintf(&b, "- **Modules (%d):** %s (%d actions)\n\n", len(resolvedMods), strings.Join(resolvedMods, ", "), actionCount)
+	} else {
+		b.WriteString("- **Modules:** (none selected)\n\n")
+	}
+
+	if prompt := strings.TrimSpace(idx.prompt); prompt != "" {
+		b.WriteString("## Template-Filler Rules\n\n")
+		b.WriteString(prompt)
+		b.WriteString("\n\n")
+	}
+
+	if summary := strings.TrimSpace(in.SummaryMarkdown); summary != "" {
+		b.WriteString("## Project Grounding (`flow.summary.md`)\n\n")
+		b.WriteString(summary)
+		b.WriteString("\n\n")
+	}
+
+	if len(matchedTypes) > 0 {
+		b.WriteString("## Relevant Parameter Types\n\n")
+		b.WriteString("| Type | Format | Example | Description |\n")
+		b.WriteString("| :--- | :--- | :--- | :--- |\n")
+		for _, te := range matchedTypes {
+			fmt.Fprintf(&b, "| `%s` | `%s` | `%s` | %s |\n",
+				te.Type, te.Format, te.Example, strings.ReplaceAll(te.Description, "|", `\|`))
+		}
+		b.WriteString("\n")
+	}
+
+	if len(resolvedMods) > 0 {
+		b.WriteString("## Action Reference\n\n")
+		for _, m := range resolvedMods {
+			acts := idx.byModule[strings.ToLower(m)]
+			fmt.Fprintf(&b, "### %s (%d actions)\n\n", m, len(acts))
+			for _, a := range acts {
+				fmt.Fprintf(&b, "- **`%s`**", a.ActionID)
+				if a.NeedsUISelector {
+					b.WriteString(" _(needs UI selector)_")
+				}
+				b.WriteByte('\n')
+				if a.Template != "" {
+					fmt.Fprintf(&b, "  - Template: `%s`\n", a.Template)
+				}
+				if a.GoldenExample != "" {
+					fmt.Fprintf(&b, "  - Example: `%s`\n", a.GoldenExample)
+				}
+				for _, p := range a.InputParams {
+					if len(p.EnumValues) > 0 {
+						fmt.Fprintf(&b, "  - Enum `%s` (%s): %s\n", p.Name, p.Type, strings.Join(p.EnumValues, ", "))
+					}
+				}
+				if a.ErrorHandling != nil {
+					if !a.ErrorHandling.OnError {
+						b.WriteString("  - `ON ERROR`: unsupported\n")
+					} else if len(a.ErrorHandling.Errors) > 0 {
+						fmt.Fprintf(&b, "  - `ON ERROR`: %s\n", strings.Join(a.ErrorHandling.Errors, ", "))
+					}
+				}
+			}
+			b.WriteByte('\n')
+		}
+	}
+
+	md := b.String()
+	return ContextPack{
+		FlowName:    in.FlowName,
+		FlowID:      in.FlowID,
+		KBVersion:   idx.info.Version,
+		PADBuild:    idx.info.PADBuild,
+		Modules:     resolvedMods,
+		ActionCount: actionCount,
+		TypeCount:   len(matchedTypes),
+		Bytes:       len(md),
+		Markdown:    md,
+	}
+}
