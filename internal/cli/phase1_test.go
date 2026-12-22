@@ -157,4 +157,10 @@ func TestPhase1EndToEndCLI(t *testing.T) {
 	if code != ExitOK || !json.Valid([]byte(out)) || !strings.Contains(out, `"Facturas"`) {
 		t.Fatalf("alias list failed: code=%d out=%q err=%q", code, out, errOut)
 	}
+
+	// rename --json
+	code, out, errOut = runCLI("", "rename", "Invoices", "Facturas Prod", "--json")
+	if code != ExitOK || !json.Valid([]byte(out)) || !strings.Contains(out, `"Facturas Prod"`) {
+		t.Fatalf("rename failed: code=%d out=%q err=%q", code, out, errOut)
+	}
 }

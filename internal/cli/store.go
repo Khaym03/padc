@@ -96,3 +96,36 @@ func newAliasCmd(opts *Options) *cobra.Command {
 	cmd.Flags().BoolVar(&localOnly, "local", false, "Use project-local padc.names.json instead of ~/.padc/names.json")
 	return cmd
 }
+
+func newRenameCmd(opts *Options) *cobra.Command {
+	var ov serviceOverrides
+	var localOnly bool
+	cmd := &cobra.Command{
+		Use:   "rename <flow> <new-name>",
+		Short: "Rename an exported flow folder and persist its FlowGUID alias",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(_ *cobra.Command, args []string) error {
+			svc, err := opts.newService(ov)
+			if err != nil {
+				return DomainError(err)
+			}
+			rep, err := svc.RenameFlow(service.RenameFlowRequest{
+				Flow:    args[0],
+				NewName: args[1],
+				OutDir:  ov.outDir,
+				Local:   localOnly,
+			})
+			if err != nil {
+				return DomainError(err)
+			}
+			if opts.JSON {
+				return writeJSON(opts.Out, rep)
+			}
+			_, err = fmt.Fprintf(opts.Out, "Renamed %q -> %q (%s)\n", rep.OldName, rep.NewName, rep.NewDir)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&ov.outDir, "out", "", "Directory for exported flows (defaults to config flows_dir)")
+	cmd.Flags().BoolVar(&localOnly, "local", false, "Save alias to project-local padc.names.json instead of ~/.padc/names.json")
+	return cmd
+}

@@ -252,4 +252,23 @@ END FUNCTION
 	if len(aliases.Aliases) != 1 || aliases.Aliases[0].Name != "Pedidos" {
 		t.Fatalf("unexpected ListAliases(): %+v", aliases)
 	}
+
+	// 10. RenameFlow renames folder, updates flow.meta.json & flow.summary.md, and saves global alias.
+	ren, err := svc.RenameFlow(RenameFlowRequest{Flow: "Orders", NewName: "D365 - Pedidos - v3"})
+	if err != nil {
+		t.Fatalf("RenameFlow() error = %v", err)
+	}
+	if ren.FolderName != "D365 - Pedidos - v3" || ren.FlowID != flowID || ren.AliasPath == "" {
+		t.Fatalf("unexpected RenameFlowReport: %+v", ren)
+	}
+	if _, err := os.Stat(filepath.Join(flowsDir, "D365 - Pedidos - v3", "Main.robin")); err != nil {
+		t.Fatalf("renamed flow folder missing Main.robin: %v", err)
+	}
+	if sumBytes, err := os.ReadFile(filepath.Join(flowsDir, "D365 - Pedidos - v3", "flow.summary.md")); err != nil || !strings.Contains(string(sumBytes), "# D365 - Pedidos - v3") {
+		t.Fatalf("flow.summary.md not updated after rename: err=%v content=%q", err, string(sumBytes))
+	}
+	globalAliases, err := svc.ListAliases(AliasListRequest{Local: false})
+	if err != nil || len(globalAliases.Aliases) != 1 || globalAliases.Aliases[0].Name != "D365 - Pedidos - v3" {
+		t.Fatalf("expected global alias persisted by RenameFlow, got: %+v err=%v", globalAliases, err)
+	}
 }
