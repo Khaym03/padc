@@ -140,6 +140,7 @@ func NewRootCmd(opts *Options) *cobra.Command {
 		newListCmd(opts),
 		newExportCmd(opts),
 		newStatusCmd(opts),
+		newIOCmd(opts),
 		newWatchCmd(opts),
 		newClipCmd(opts),
 		newLearnCmd(opts),

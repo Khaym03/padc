@@ -24,8 +24,51 @@ When working as an AI agent, **always use headless subcommands with `--json`**.
    Act as a **template filler**: look up the exact `actionId`, `template`, `golden_example`,
    `enumValues`, `sibling_selectors`, and `error_handling` in the Action KB before editing.
 4. **Never hand-edit `.pad/` or `sync-state.json`.**
-   Only edit `Main.robin` and `subflows/*.robin`. Let `padc` manage `.pad/*`, `ui_controls.summary.json`,
-   and `flow.summary.md`.
+   Only edit `Main.robin`, `subflows/*.robin`, and `flow.io.json`. Let `padc` manage `.pad/*`,
+   `flow.meta.json`, `ui_controls.summary.json`, and `flow.summary.md`.
+
+## Flow I/O & Subflow Contract (`flow.io.json`)
+
+Whenever you create a flow or add/modify `Main` Input/Output variables or subflow descriptions,
+create or update `flows/<flow>/flow.io.json`. `padc` merges it over `flow.meta.json` and
+`subflows/*.robin` and displays it in TUI tab `[3 I/O]` (with one-key copy to clipboard) and via
+`padc io <flow> --json`.
+
+```json
+{
+  "description": "Short optional description of the flow",
+  "inputs": [
+    {
+      "name": "InConfigPath",
+      "external_name": "InConfigPath",
+      "data_type": "Text",
+      "optional": false,
+      "default_value": "",
+      "description": "Path to the local JSON configuration file"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "OutRunId",
+      "data_type": "Text",
+      "optional": false,
+      "description": "Correlation ID for this run"
+    }
+  ],
+  "subflows": [
+    {
+      "name": "SF_01_LoadConfig",
+      "description": "Loads and validates the local configuration file",
+      "inputs": ["ConfigPath"],
+      "outputs": ["Cfg", "ConfigError"]
+    }
+  ]
+}
+```
+
+- `data_type` and `optional` are only needed for `Main` `inputs`/`outputs` (not `subflows`).
+- Never hand-edit `flow.meta.json`; it is overwritten by `padc export`.
+- `padc io <flow> --json` returns the merged contract with sync states (`SYNCED`, `MODIFIED`, `NEW`).
 
 ## Recommended Workflow
 

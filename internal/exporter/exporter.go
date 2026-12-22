@@ -99,6 +99,7 @@ type ArgumentMeta struct {
 	RawValueType    *int   `json:"raw_value_type,omitempty"`
 	IsOptional      bool   `json:"is_optional"`
 	HasDefaultValue bool   `json:"has_default_value"`
+	DefaultValue    string `json:"default_value,omitempty"`
 }
 
 // SubflowMeta maps each subflow to its exported relative file and parameter contract.
@@ -452,6 +453,7 @@ func buildFlowMeta(
 				RawValueType:    a.ValueType,
 				IsOptional:      a.IsOptional,
 				HasDefaultValue: a.HasDefaultValue(),
+				DefaultValue:    a.DefaultValueString(),
 			})
 		}
 	}
@@ -467,6 +469,7 @@ func buildFlowMeta(
 				DataType:        a.DataType,
 				IsOptional:      a.IsOptional,
 				HasDefaultValue: a.HasDefaultValue,
+				DefaultValue:    a.DefaultValue,
 			})
 		}
 	}

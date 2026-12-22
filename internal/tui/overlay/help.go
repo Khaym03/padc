@@ -38,13 +38,14 @@ func (Help) View(width, height int, st theme.Styles) string {
 				{"j / k, Ctrl-d / u", "Move cursor / half page (supports counts: 5j, 50k)"},
 				{"gg / G, 5gg", "Jump to top / bottom / line (:12 for arbitrary row)"},
 				{"h / l, Tab", "Switch focus between left and right panes"},
-				{"1 2 3 4", "Flows & Sync · Check · Action KB · Connections & KB"},
+				{"1 2 3 4 5", "Flows & Sync · Check · I/O · Action KB · Connections"},
 			},
 		},
 		{
 			title: "Sync & Actions",
 			rows: [][2]string{
 				{"yy / yb / yn", "Clip unit · Day-0 bootstrap · Next modified"},
+				{"Enter / yd / yv (I/O)", "Copy name/field · Copy description · Copy default value"},
 				{"L / e / E", "Learn from PAD Ctrl+C · Export selected · Export all"},
 				{"r", "Rename / alias selected project (persists to ~/.padc/names.json)"},
 				{"c / x / u", "Re-run 3-layer check · Copy AI Context Pack · Update KB"},

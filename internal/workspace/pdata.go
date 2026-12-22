@@ -62,6 +62,18 @@ func (a Argument) HasDefaultValue() bool {
 	return true
 }
 
+// DefaultValueString returns the unquoted string representation of DefaultValue, or empty when absent.
+func (a Argument) DefaultValueString() string {
+	if !a.HasDefaultValue() {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(a.DefaultValue, &s); err == nil {
+		return s
+	}
+	return strings.TrimSpace(string(a.DefaultValue))
+}
+
 // Direction returns a human-readable direction label for PAD's Argument.Type enum.
 func (a Argument) Direction() string {
 	switch a.Type {

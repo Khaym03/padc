@@ -25,12 +25,13 @@ import (
 	"github.com/Khaym03/padc/internal/tui/views"
 )
 
-// Tab identifies one of the 4 main TUI views.
+// Tab identifies one of the 5 main TUI views.
 type Tab int
 
 const (
 	TabFlows Tab = iota
 	TabCheck
+	TabIO
 	TabKB
 	TabConnections
 )
@@ -60,6 +61,7 @@ type watchTickMsg struct{ at time.Time }
 type refreshDoneMsg struct {
 	status      *service.StatusReport
 	check       *service.CheckReport
+	ioReport    *service.FlowIOReport
 	conns       []clippack.ConnectionRef
 	aliases     []service.AliasEntry
 	kbIdx       *kb.Index
@@ -87,14 +89,16 @@ type App struct {
 	focus   views.FocusPane
 	width   int
 	height  int
-	kbInfo  kb.SourceInfo
-	kbIdx   *kb.Index
-	check   *service.CheckReport
-	status  *service.StatusReport
-	flows   *views.FlowsView
-	checks  *views.CheckView
-	kbView  *views.KBView
-	conns   *views.ConnectionsView
+	kbInfo   kb.SourceInfo
+	kbIdx    *kb.Index
+	check    *service.CheckReport
+	status   *service.StatusReport
+	ioReport *service.FlowIOReport
+	flows    *views.FlowsView
+	checks   *views.CheckView
+	ioView   *views.IOView
+	kbView   *views.KBView
+	conns    *views.ConnectionsView
 	overlay activeOverlay
 	palette *overlay.Palette
 	help    overlay.Help
@@ -127,6 +131,7 @@ func NewApp(svc *service.Service, cfg config.Config, cfgPath string) *App {
 		height:  30,
 		flows:   views.NewFlowsView(),
 		checks:  views.NewCheckView(),
+		ioView:  views.NewIOView(),
 		kbView:  views.NewKBView(),
 		conns:   views.NewConnectionsView(),
 	}
@@ -178,6 +183,9 @@ func (a *App) refreshAllCmd(changedFile string) tea.Cmd {
 		}
 		if ck, err := svc.Check(service.CheckRequest{OutDir: flowsDir, Strict: strict}); err == nil {
 			msg.check = &ck
+		}
+		if ioRep, err := svc.FlowIO(service.FlowIORequest{OutDir: flowsDir}); err == nil {
+			msg.ioReport = &ioRep
 		}
 		if conns, err := svc.Connections(service.ConnectionsRequest{OutDir: flowsDir}); err == nil {
 			msg.conns = conns
@@ -265,6 +273,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.checks.SetReport(m.check)
 		}
 		a.flows.SetData(a.status, a.check)
+		if m.ioReport != nil {
+			a.ioReport = m.ioReport
+		}
+		a.ioView.SetData(a.ioReport, a.flows.SelectedFlowName())
 		if m.kbIdx != nil && a.kbIdx == nil {
 			a.kbIdx = m.kbIdx
 			a.kbView.SetIndex(m.kbIdx)
@@ -405,6 +417,8 @@ func (a *App) applySearch(q string) {
 		a.flows.SetSearch(q)
 	case TabCheck:
 		a.checks.SetSearch(q)
+	case TabIO:
+		a.ioView.SetSearch(q)
 	case TabKB:
 		a.kbView.SetSearch(q)
 	}
@@ -428,6 +442,9 @@ func (a *App) dispatchAction(res keymap.Result) (tea.Model, tea.Cmd) {
 		a.tab = TabFlows
 	case keymap.ActionViewCheck:
 		a.tab = TabCheck
+	case keymap.ActionViewIO:
+		a.tab = TabIO
+		a.ioView.SetActiveFlow(a.flows.SelectedFlowName())
 	case keymap.ActionViewKB:
 		a.tab = TabKB
 	case keymap.ActionViewConnections:
@@ -487,10 +504,14 @@ func (a *App) dispatchAction(res keymap.Result) (tea.Model, tea.Cmd) {
 		a.flows.SetFilter(views.FilterErrors)
 		a.setFlash(flashInfo, "filter: ERRORS")
 	case keymap.ActionFilterModified:
-		if a.tab == TabKB {
+		switch a.tab {
+		case TabIO:
+			f := a.ioView.CycleFilter()
+			a.setFlash(flashInfo, "I/O filter: "+f)
+		case TabKB:
 			mod := a.kbView.CycleModule()
 			a.setFlash(flashInfo, "KB module: "+mod)
-		} else {
+		default:
 			a.flows.SetFilter(views.FilterModified)
 			a.setFlash(flashInfo, "filter: MODIFIED")
 		}
@@ -498,20 +519,39 @@ func (a *App) dispatchAction(res keymap.Result) (tea.Model, tea.Cmd) {
 		a.flows.SetFilter(views.FilterConflicts)
 		a.setFlash(flashInfo, "filter: CONFLICT")
 	case keymap.ActionFilterAll:
-		a.flows.SetFilter(views.FilterAll)
-		a.setFlash(flashInfo, "filter: ALL")
+		if a.tab == TabIO {
+			a.ioView.SetFilter(views.IOFilterAll)
+			a.setFlash(flashInfo, "I/O filter: ALL")
+		} else {
+			a.flows.SetFilter(views.FilterAll)
+			a.setFlash(flashInfo, "filter: ALL")
+		}
 	case keymap.ActionToggleSidebar:
 		a.flows.ToggleSidebar()
 	case keymap.ActionActivate:
 		if a.tab == TabFlows && a.flows.InFlowList() {
 			a.flows.EnterFlow()
+			a.ioView.SetActiveFlow(a.flows.SelectedFlowName())
+		} else if a.tab == TabIO {
+			return a, a.yankIOCmd("auto", a.focus == views.FocusRight)
 		} else if a.tab == TabKB && a.focus == views.FocusRight {
 			if a.kbView.JumpToSibling() {
 				a.focus = views.FocusLeft
 			}
 		}
 	case keymap.ActionYankClip:
+		if a.tab == TabIO {
+			return a, a.yankIOCmd("auto", false)
+		}
 		return a, a.yankCmd(false)
+	case keymap.ActionYankDescription:
+		if a.tab == TabIO {
+			return a, a.yankIOCmd("description", false)
+		}
+	case keymap.ActionYankDefaultValue:
+		if a.tab == TabIO {
+			return a, a.yankIOCmd("default", false)
+		}
 	case keymap.ActionYankBootstrap:
 		return a, a.yankCmd(true)
 	case keymap.ActionYankNextModified:
@@ -557,6 +597,9 @@ func (a *App) dispatchCommandID(id string) (tea.Model, tea.Cmd) {
 		a.tab = TabFlows
 	case "view_check":
 		a.tab = TabCheck
+	case "view_io":
+		a.tab = TabIO
+		a.ioView.SetActiveFlow(a.flows.SelectedFlowName())
 	case "view_kb":
 		a.tab = TabKB
 	case "view_connections":
@@ -611,6 +654,8 @@ func (a *App) moveActive(delta int) {
 		a.flows.Move(delta, a.focus)
 	case TabCheck:
 		a.checks.Move(delta, a.focus)
+	case TabIO:
+		a.ioView.Move(delta, a.focus)
 	case TabKB:
 		a.kbView.Move(delta, a.focus)
 	case TabConnections:
@@ -624,6 +669,8 @@ func (a *App) goTopActive(n int) {
 		a.flows.GoTop(n)
 	case TabCheck:
 		a.checks.GoTop(n)
+	case TabIO:
+		a.ioView.GoTop(n)
 	case TabKB:
 		a.kbView.GoTop(n)
 	case TabConnections:
@@ -637,10 +684,54 @@ func (a *App) goBottomActive() {
 		a.flows.GoBottom()
 	case TabCheck:
 		a.checks.GoBottom()
+	case TabIO:
+		a.ioView.GoBottom()
 	case TabKB:
 		a.kbView.GoBottom()
 	case TabConnections:
 		a.conns.GoBottom()
+	}
+}
+
+func (a *App) yankIOCmd(mode string, advance bool) tea.Cmd {
+	it, ok := a.ioView.SelectedItem()
+	if !ok {
+		return nil
+	}
+	var label, text string
+	switch mode {
+	case "description":
+		label = "description"
+		text = it.Description
+	case "default":
+		label = "default value"
+		text = it.DefaultValue
+	default:
+		if a.focus == views.FocusRight {
+			if f, fok := a.ioView.SelectedField(); fok {
+				label = strings.ToLower(f.Label)
+				text = f.Value
+			}
+		} else {
+			label = "name"
+			text = it.Name
+		}
+	}
+	if strings.TrimSpace(text) == "" {
+		a.setFlash(flashInfo, fmt.Sprintf("no %s for %s", label, it.Name))
+		return nil
+	}
+	nextHint := ""
+	if advance && a.focus == views.FocusRight {
+		if nf, nok := a.ioView.AdvanceField(); nok {
+			nextHint = fmt.Sprintf(" · next: %s %s", nf.Label, views.Truncate(nf.Value, 24))
+		}
+	}
+	return func() tea.Msg {
+		if err := clipboard.WriteText(text); err != nil {
+			return actionResultMsg{kind: flashError, text: "copy failed: " + err.Error()}
+		}
+		return actionResultMsg{kind: flashSuccess, text: fmt.Sprintf("copied %s for %s%s", label, it.Name, nextHint)}
 	}
 }
 
@@ -838,6 +929,8 @@ func (a *App) View() tea.View {
 			body = a.flows.View(a.width, bh, a.focus, st)
 		case TabCheck:
 			body = a.checks.View(a.width, bh, a.focus, st)
+		case TabIO:
+			body = a.ioView.View(a.width, bh, a.focus, st)
 		case TabKB:
 			body = a.kbView.View(a.width, bh, a.focus, st)
 		case TabConnections:
@@ -855,7 +948,7 @@ func (a *App) View() tea.View {
 }
 
 func (a *App) renderHeader(st theme.Styles) string {
-	tabs := []string{"1 Flows", "2 Check", "3 Action KB", "4 Connections"}
+	tabs := []string{"1 Flows", "2 Check", "3 I/O", "4 Action KB", "5 Connections"}
 	renderedTabs := make([]string, len(tabs))
 	for i, label := range tabs {
 		if Tab(i) == a.tab {
@@ -900,7 +993,7 @@ func (a *App) renderFooter(st theme.Styles) string {
 	if a.keys.Mode() == keymap.ModeVisual {
 		modeTag = "[VISUAL]  "
 	}
-	line2 := st.HelpBar.Render(modeTag + "j/k move · 1-4 views · / search · : palette · yy clip · L learn · c check · T theme · D density · ? help · q quit")
+	line2 := st.HelpBar.Render(modeTag + "j/k move · 1-5 views · / search · : palette · yy clip · L learn · c check · T theme · D density · ? help · q quit")
 	return line1 + "\n" + line2
 }
 
@@ -908,8 +1001,9 @@ func paletteCommands() []overlay.Command {
 	return []overlay.Command{
 		{ID: "view_flows", Label: "View: Flows & Sync", Shortcut: "1", Category: "View"},
 		{ID: "view_check", Label: "View: Check Diagnostics", Shortcut: "2", Category: "View"},
-		{ID: "view_kb", Label: "View: Action KB", Shortcut: "3", Category: "View"},
-		{ID: "view_connections", Label: "View: Connections & KB", Shortcut: "4", Category: "View"},
+		{ID: "view_io", Label: "View: I/O & Subflows", Shortcut: "3", Category: "View"},
+		{ID: "view_kb", Label: "View: Action KB", Shortcut: "4", Category: "View"},
+		{ID: "view_connections", Label: "View: Connections & KB", Shortcut: "5", Category: "View"},
 		{ID: "clip", Label: "Clip selected unit", Shortcut: "yy", Category: "Sync"},
 		{ID: "clip_bootstrap", Label: "Clip Day-0 bootstrap", Shortcut: "yb", Category: "Sync"},
 		{ID: "learn", Label: "Learn from PAD Ctrl+C", Shortcut: "L", Category: "Sync"},
@@ -933,7 +1027,8 @@ func snapshotDirMtimes(root string) map[string]int64 {
 		if err != nil || d.IsDir() {
 			return nil
 		}
-		if strings.HasSuffix(strings.ToLower(d.Name()), ".robin") {
+		name := strings.ToLower(d.Name())
+		if strings.HasSuffix(name, ".robin") || name == "flow.io.json" || name == "flow.meta.json" {
 			if info, err := d.Info(); err == nil {
 				snap[path] = info.ModTime().UnixNano()
 			}

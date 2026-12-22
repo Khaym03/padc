@@ -23,6 +23,7 @@ type ParsedArgument struct {
 	DataType        string `json:"data_type"`
 	IsOptional      bool   `json:"is_optional"`
 	HasDefaultValue bool   `json:"has_default_value"`
+	DefaultValue    string `json:"default_value,omitempty"`
 }
 
 // Subflow represents a single PAD subflow parsed from a FUNCTION ... END FUNCTION block.
@@ -225,6 +226,9 @@ func parsePreambleArguments(lines []string) []ParsedArgument {
 
 		defVal, hasDefKey := props["DefaultValue"]
 		hasDefault := hasDefKey && strings.TrimSpace(defVal) != "" && !strings.EqualFold(strings.TrimSpace(defVal), "null")
+		if !hasDefault {
+			defVal = ""
+		}
 
 		args = append(args, ParsedArgument{
 			Name:            name,
@@ -234,6 +238,7 @@ func parsePreambleArguments(lines []string) []ParsedArgument {
 			DataType:        dataType,
 			IsOptional:      strings.EqualFold(props["IsOptional"], "true"),
 			HasDefaultValue: hasDefault,
+			DefaultValue:    defVal,
 		})
 	}
 	return args

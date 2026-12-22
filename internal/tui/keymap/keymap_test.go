@@ -8,31 +8,31 @@ import (
 func TestCountsAndMotions(t *testing.T) {
 	e := New()
 
-	if r := e.Handle("5"); r.Action != ActionNone {
-		t.Fatalf("expected ActionNone after digit 5, got %v", r)
+	if r := e.Handle("6"); r.Action != ActionNone {
+		t.Fatalf("expected ActionNone after digit 6, got %v", r)
 	}
-	if !strings.Contains(e.PendingHint(), "5") {
-		t.Fatalf("expected count hint containing 5, got %q", e.PendingHint())
+	if !strings.Contains(e.PendingHint(), "6") {
+		t.Fatalf("expected count hint containing 6, got %q", e.PendingHint())
 	}
 	if r := e.Handle("0"); r.Action != ActionNone {
 		t.Fatalf("expected ActionNone after digit 0, got %v", r)
 	}
 	r := e.Handle("j")
-	if r.Action != ActionMoveDown || r.Count != 50 || !r.HasCount || r.EffectiveCount() != 50 {
-		t.Fatalf("expected 50j, got %+v", r)
+	if r.Action != ActionMoveDown || r.Count != 60 || !r.HasCount || r.EffectiveCount() != 60 {
+		t.Fatalf("expected 60j, got %+v", r)
 	}
 	if e.PendingHint() != "" {
 		t.Fatalf("expected empty hint after motion, got %q", e.PendingHint())
 	}
 
-	e.Handle("5")
+	e.Handle("6")
 	e.Handle("g")
 	if !strings.Contains(e.PendingHint(), "g") {
 		t.Fatalf("expected g chord hint, got %q", e.PendingHint())
 	}
 	r = e.Handle("g")
-	if r.Action != ActionGoTop || r.Count != 5 || !r.HasCount {
-		t.Fatalf("expected 5gg -> ActionGoTop count 5, got %+v", r)
+	if r.Action != ActionGoTop || r.Count != 6 || !r.HasCount {
+		t.Fatalf("expected 6gg -> ActionGoTop count 6, got %+v", r)
 	}
 }
 
@@ -45,11 +45,14 @@ func TestChordsAndViews(t *testing.T) {
 	}{
 		{[]string{"1"}, ActionViewFlows},
 		{[]string{"2"}, ActionViewCheck},
-		{[]string{"3"}, ActionViewKB},
-		{[]string{"4"}, ActionViewConnections},
+		{[]string{"3"}, ActionViewIO},
+		{[]string{"4"}, ActionViewKB},
+		{[]string{"5"}, ActionViewConnections},
 		{[]string{"g", "g"}, ActionGoTop},
 		{[]string{"G"}, ActionGoBottom},
 		{[]string{"y", "y"}, ActionYankClip},
+		{[]string{"y", "d"}, ActionYankDescription},
+		{[]string{"y", "v"}, ActionYankDefaultValue},
 		{[]string{"y", "b"}, ActionYankBootstrap},
 		{[]string{"y", "n"}, ActionYankNextModified},
 		{[]string{"f", "e"}, ActionFilterErrors},
