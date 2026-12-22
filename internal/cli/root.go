@@ -13,6 +13,7 @@ import (
 
 	"github.com/Khaym03/padc/internal/config"
 	"github.com/Khaym03/padc/internal/service"
+	"github.com/Khaym03/padc/internal/tui"
 	"github.com/Khaym03/padc/internal/version"
 )
 
@@ -106,7 +107,23 @@ func NewRootCmd(opts *Options) *cobra.Command {
 			if opts.JSON {
 				return UsageError(errors.New("a subcommand is required with --json; run 'padc --help' to list commands"))
 			}
-			// Phase 3 will launch the interactive TUI here when attached to a TTY.
+			if isInteractiveTerminal(opts.Out) {
+				cfg := config.Default()
+				cfgPath, _ := config.DefaultPath()
+				if cfgPath != "" {
+					if loaded, err := config.Load(cfgPath); err == nil {
+						cfg = loaded
+					}
+				}
+				svc, err := opts.newService(serviceOverrides{})
+				if err != nil {
+					return DomainError(err)
+				}
+				if err := tui.Run(svc, cfg, cfgPath); err != nil {
+					return DomainError(err)
+				}
+				return nil
+			}
 			return cmd.Help()
 		},
 	}
@@ -171,6 +188,18 @@ func executeWithOptions(args []string, opts *Options) int {
 
 	writeError(opts.Err, asJSON, "domain_error", err)
 	return ExitError
+}
+
+func isInteractiveTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return (fi.Mode() & os.ModeCharDevice) != 0
 }
 
 func isCobraUsageError(err error) bool {

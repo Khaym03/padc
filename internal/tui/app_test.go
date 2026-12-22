@@ -1,0 +1,125 @@
+package tui
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/Khaym03/padc/internal/config"
+	"github.com/Khaym03/padc/internal/service"
+)
+
+func key(s string) tea.KeyPressMsg {
+	switch s {
+	case "enter":
+		return tea.KeyPressMsg{Code: tea.KeyEnter}
+	case "esc":
+		return tea.KeyPressMsg{Code: tea.KeyEscape}
+	case "tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab}
+	case "backspace":
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
+	default:
+		r := []rune(s)
+		return tea.KeyPressMsg{Text: s, Code: r[0]}
+	}
+}
+
+func TestAppNavigationChordsOverlaysAndConfigHotReload(t *testing.T) {
+	root := t.TempDir()
+	flowsDir := filepath.Join(root, "flows")
+	flowDir := filepath.Join(flowsDir, "Demo")
+	if err := os.MkdirAll(filepath.Join(flowDir, ".pad"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(flowDir, "Main.robin"), []byte("SET A TO 1\n"), 0o644); err != nil {
+		t.Fatalf("write Main: %v", err)
+	}
+
+	cfgPath := filepath.Join(root, "config.toml")
+	cfg := config.Default()
+	cfg.FlowsDir = flowsDir
+	if err := config.Save(cfgPath, cfg); err != nil {
+		t.Fatalf("save cfg: %v", err)
+	}
+
+	svc := service.New(service.Options{
+		FlowsDir:      flowsDir,
+		WorkspaceDirs: []string{filepath.Join(root, "empty-ws")},
+		KBCacheDir:    filepath.Join(root, "kb"),
+	})
+
+	app := NewApp(svc, cfg, cfgPath)
+	app.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
+
+	// View() returns declarative AltScreen view.
+	v := app.View()
+	if !v.AltScreen || !strings.Contains(v.Content, "padc") {
+		t.Fatalf("unexpected initial View(): alt=%v content=%q", v.AltScreen, v.Content)
+	}
+
+	// Switch tabs 1..4.
+	for _, tc := range []struct {
+		k   string
+		tab Tab
+	}{
+		{"2", TabCheck},
+		{"3", TabKB},
+		{"4", TabConnections},
+		{"1", TabFlows},
+	} {
+		app.Update(key(tc.k))
+		if app.tab != tc.tab {
+			t.Fatalf("key %q -> tab %v, want %v", tc.k, app.tab, tc.tab)
+		}
+	}
+
+	// Chord hint appears in bottom bar while pending.
+	app.Update(key("y"))
+	if !strings.Contains(app.View().Content, "bootstrap") {
+		t.Fatalf("expected pending y chord hint in View()")
+	}
+	app.Update(key("esc"))
+
+	// Help overlay opens & closes.
+	app.Update(key("?"))
+	if app.overlay != overlayHelp || !strings.Contains(app.View().Content, "padc Keybindings") {
+		t.Fatal("expected help overlay to open")
+	}
+	app.Update(key("esc"))
+	if app.overlay != overlayNone {
+		t.Fatal("expected help overlay to close")
+	}
+
+	// Command Palette opens & closes.
+	app.Update(key(":"))
+	if app.overlay != overlayPalette || !strings.Contains(app.View().Content, "Command Palette") {
+		t.Fatal("expected command palette to open")
+	}
+	app.Update(key("esc"))
+
+	// Density cycling persists to config.toml.
+	app.Update(key("D"))
+	reloaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("reload cfg: %v", err)
+	}
+	if reloaded.Density != "comfortable" {
+		t.Fatalf("expected persisted density comfortable, got %q", reloaded.Density)
+	}
+
+	// Hot-reload external config.toml update.
+	reloaded.Theme = "tokyo-night"
+	time.Sleep(20 * time.Millisecond)
+	if err := config.Save(cfgPath, reloaded); err != nil {
+		t.Fatalf("save updated cfg: %v", err)
+	}
+	app.Update(watchTickMsg{at: time.Now()})
+	if app.cfg.Theme != "tokyo-night" {
+		t.Fatalf("expected hot-reloaded theme tokyo-night, got %q", app.cfg.Theme)
+	}
+}

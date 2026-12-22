@@ -7,7 +7,14 @@ It bridges an AI agent (headless `--json` commands for Action KB lookup, validat
 
 ## Status
 
-**Phase 0 — Foundation** (repository layout, versioning, CLI skeleton with strict exit codes, TOML user config, embedded Classic Robin KB assets, Windows MSI packaging, and CI/CD pipelines).
+**Phases 0–3 complete:**
+- Headless CLI (`--json`, strict `0`/`1`/`2` exit codes): `list`, `export`, `status`, `watch`, `clip` (with `--bootstrap`), `learn`, `connections`, `alias`, `check`, `kb` (`search`/`show`/`modules`/`update`), `context`, `version`.
+- Embedded Classic Robin Action KB (`v3.5.1`, 1,135 actions, 46 modules, 44 types) + updateable cache in `%USERPROFILE%\.padc\kb\`.
+- 3-layer validator (`SYNTAX` + `KB` + `REFS` + `STATIC`), certified against the 456-probe corpus (`106/106` silent rejections).
+- Tuxedo-style interactive TUI (Bubble Tea v2 + Lip Gloss v2): 5 themes, 3 densities with `config.toml` hot-reload, Vim motions/chords/visual mode, Command Palette, Help, Theme Picker, 4 split-pane views, and ~250 ms live external-edit watcher.
+- Official AI agent skill: [skills/padc/SKILL.md](skills/padc/SKILL.md).
+- Windows MSI packaging (WiX v5 + `go-winres`) and GitHub Actions CI/CD release pipelines.
+
 See [PADC_PLAN.md](PADC_PLAN.md) for the full architecture and roadmap.
 
 ## Development
