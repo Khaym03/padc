@@ -282,7 +282,7 @@ func CheckUnit(text string, catalog ActionCatalog, opts CheckOptions) CheckUnitR
 				"two statements on one line drop the whole paste",
 				"put each statement on its own line")
 		}
-		if strings.Contains(s, "%") {
+		if strings.Contains(s, "%") && !(opts.AllowCloudConnectors && strings.HasPrefix(s, "@@")) {
 			add(LayerSyntax, st.Line, "percent-outside-string",
 				"%...% outside a string drops the whole paste",
 				"write the expression without percent signs (e.g. SET X TO N + 1, IF N = 5)")
@@ -310,7 +310,17 @@ func CheckUnit(text string, catalog ActionCatalog, opts CheckOptions) CheckUnitR
 					fmt.Sprintf("%s lines drop the whole paste (only @@copilotGeneratedAction is confirmed to paste)", tok),
 					"remove the annotation line")
 			}
-			if k+1 >= len(scan.Statements) || scan.Statements[k+1].Comment || strings.HasPrefix(scan.Statements[k+1].Bare, "@@") {
+			if opts.AllowCloudConnectors {
+				nextIdx := k + 1
+				for nextIdx < len(scan.Statements) && !scan.Statements[nextIdx].Comment && strings.HasPrefix(scan.Statements[nextIdx].Bare, "@@") {
+					nextIdx++
+				}
+				if nextIdx >= len(scan.Statements) || scan.Statements[nextIdx].Comment {
+					add(LayerSyntax, st.Line, "dangling-annotation",
+						"an @@ line must be followed directly by an action (PAD drops the whole paste)",
+						"place the annotation immediately before an action or remove it")
+				}
+			} else if k+1 >= len(scan.Statements) || scan.Statements[k+1].Comment || strings.HasPrefix(scan.Statements[k+1].Bare, "@@") {
 				add(LayerSyntax, st.Line, "dangling-annotation",
 					"an @@ line must be followed directly by an action (PAD drops the whole paste)",
 					"place the annotation immediately before an action or remove it")
@@ -561,6 +571,7 @@ func CheckUnit(text string, catalog ActionCatalog, opts CheckOptions) CheckUnitR
 		actionLines++
 		pa := ParseAction(s)
 		if opts.AllowCloudConnectors && strings.EqualFold(pa.ID, "External.InvokeCloudConnector") {
+			lastAction = &ActionSpec{ActionID: pa.ID, Module: "External"}
 			for _, o := range pa.Outputs {
 				varName(st.Line, o.Var, "output variable")
 			}

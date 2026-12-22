@@ -85,6 +85,28 @@ EXIT FUNCTION
 	}
 }
 
+func TestCheckUnitStackedCloudAnnotationsAndOnError(t *testing.T) {
+	idx, err := kb.LoadEmbedded()
+	if err != nil {
+		t.Fatalf("kb.LoadEmbedded() error = %v", err)
+	}
+
+	script := `@@dataset: '%Cfg[\'sharepoint\'][\'site_url\']%'
+@@folderPath: '%Cfg[\'sharepoint\'][\'reportes_folder\']%'
+@@connectionDisplayName: 'SharePoint Bot'
+External.InvokeCloudConnector Connection: '6967dc49-9fd5-4bd4-bf8b-0e67c67f73bf' ConnectorId: '/providers/Microsoft.PowerApps/apis/shared_sharepointonline' OperationId: 'CreateFile' @dataset: Cfg['sharepoint']['site_url'] @folderPath: Cfg['sharepoint']['reportes_folder'] @name: SummarySpFileName @body: SummaryBin @CreateFileResponse=> CreatedSumFile
+ON ERROR REPEAT 2 TIMES WAIT 5
+END
+`
+	res := robin.CheckUnit(script, idx, robin.CheckOptions{
+		IsSubflow:            true,
+		AllowCloudConnectors: true,
+	})
+	if res.ErrorCount != 0 {
+		t.Fatalf("expected 0 errors for stacked cloud annotations + ON ERROR, got: %+v", res.Diagnostics)
+	}
+}
+
 func TestCheckRefsAndAutoConnection(t *testing.T) {
 	refs := robin.RefCatalog{
 		ControlRepoJSON: `{"Version":1,"Screens":[{"Name":"Login","Controls":[{"Name":"SubmitBtn"}]}]}`,
