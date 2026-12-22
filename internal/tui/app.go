@@ -366,6 +366,11 @@ func (a *App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 
+	if msg.String() == "backspace" && a.tab == TabFlows && !a.flows.InFlowList() {
+		a.flows.BackToFlows()
+		return a, nil
+	}
+
 	res := a.keys.Handle(msg.String())
 	return a.dispatchAction(res)
 }
@@ -387,7 +392,13 @@ func (a *App) dispatchAction(res keymap.Result) (tea.Model, tea.Cmd) {
 	case keymap.ActionQuit:
 		return a, tea.Quit
 	case keymap.ActionCancel:
-		a.flows.ClearSelection()
+		if a.tab == TabFlows {
+			if a.flows.HasSelection() {
+				a.flows.ClearSelection()
+			} else if !a.flows.InFlowList() {
+				a.flows.BackToFlows()
+			}
+		}
 		return a, nil
 	case keymap.ActionViewFlows:
 		a.tab = TabFlows
@@ -468,7 +479,9 @@ func (a *App) dispatchAction(res keymap.Result) (tea.Model, tea.Cmd) {
 	case keymap.ActionToggleSidebar:
 		a.flows.ToggleSidebar()
 	case keymap.ActionActivate:
-		if a.tab == TabKB && a.focus == views.FocusRight {
+		if a.tab == TabFlows && a.flows.InFlowList() {
+			a.flows.EnterFlow()
+		} else if a.tab == TabKB && a.focus == views.FocusRight {
 			if a.kbView.JumpToSibling() {
 				a.focus = views.FocusLeft
 			}
@@ -649,10 +662,7 @@ func (a *App) clipUnitCmd(row views.FlowRow, bootstrap bool) tea.Cmd {
 func (a *App) learnCmd() tea.Cmd {
 	svc := a.svc
 	flowsDir := a.cfg.FlowsDir
-	flowName := ""
-	if row, ok := a.flows.Selected(); ok {
-		flowName = row.FlowName
-	}
+	flowName := a.flows.SelectedFlowName()
 	return func() tea.Msg {
 		rep, err := svc.Learn(service.LearnRequest{Flow: flowName, OutDir: flowsDir})
 		if err != nil {
@@ -671,9 +681,7 @@ func (a *App) exportCmd(all bool) tea.Cmd {
 	flowsDir := a.cfg.FlowsDir
 	flowName := ""
 	if !all {
-		if row, ok := a.flows.Selected(); ok {
-			flowName = row.FlowName
-		}
+		flowName = a.flows.SelectedFlowName()
 	}
 	return func() tea.Msg {
 		rep, err := svc.Export(service.ExportRequest{Flow: flowName, OutDir: flowsDir})
@@ -691,10 +699,8 @@ func (a *App) exportCmd(all bool) tea.Cmd {
 func (a *App) contextCmd() tea.Cmd {
 	svc := a.svc
 	flowsDir := a.cfg.FlowsDir
-	flowName := ""
-	if row, ok := a.flows.Selected(); ok {
-		flowName = row.FlowName
-	} else if a.status != nil && len(a.status.Flows) > 0 {
+	flowName := a.flows.SelectedFlowName()
+	if flowName == "" && a.status != nil && len(a.status.Flows) > 0 {
 		flowName = a.status.Flows[0].FlowName
 	}
 	var modules []string
@@ -778,7 +784,11 @@ func (a *App) renderHeader(st theme.Styles) string {
 	if a.kbInfo.Version != "" {
 		kbMeta = "KB v" + a.kbInfo.Version
 	}
-	left := st.Brand.Render("padc") + "  " + st.HeaderMeta.Render(filepath.Base(a.cfg.FlowsDir)+"  "+kbMeta)
+	projectLabel := filepath.Base(a.cfg.FlowsDir)
+	if af := a.flows.ActiveFlow(); af != "" {
+		projectLabel = views.Truncate(af, 28)
+	}
+	left := st.Brand.Render("padc") + "  " + st.HeaderMeta.Render(projectLabel+"  "+kbMeta)
 	right := strings.Join(renderedTabs, " ")
 	gap := max(1, a.width-lipgloss.Width(left)-lipgloss.Width(right)-2)
 	return st.Header.Width(a.width).Render(left + strings.Repeat(" ", gap) + right)

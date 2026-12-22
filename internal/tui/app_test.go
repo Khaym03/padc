@@ -122,4 +122,23 @@ func TestAppNavigationChordsOverlaysAndConfigHotReload(t *testing.T) {
 	if app.cfg.Theme != "tokyo-night" {
 		t.Fatalf("expected hot-reloaded theme tokyo-night, got %q", app.cfg.Theme)
 	}
+
+	// Two-level flow drill-in & back navigation via Backspace / Enter / Esc.
+	stRep, _ := svc.Status(service.StatusRequest{OutDir: flowsDir})
+	app.Update(refreshDoneMsg{status: &stRep})
+	if app.flows.InFlowList() || app.flows.ActiveFlow() != "Demo" {
+		t.Fatalf("expected single flow Demo auto-selected, got inList=%v active=%q", app.flows.InFlowList(), app.flows.ActiveFlow())
+	}
+	app.Update(key("backspace"))
+	if !app.flows.InFlowList() {
+		t.Fatal("expected Backspace to return to Projects / Flows list")
+	}
+	app.Update(key("enter"))
+	if app.flows.InFlowList() || app.flows.ActiveFlow() != "Demo" {
+		t.Fatalf("expected Enter to drill into Demo, got inList=%v active=%q", app.flows.InFlowList(), app.flows.ActiveFlow())
+	}
+	app.Update(key("esc"))
+	if !app.flows.InFlowList() {
+		t.Fatal("expected Esc to return to Projects / Flows list")
+	}
 }

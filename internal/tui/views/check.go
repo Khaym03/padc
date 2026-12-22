@@ -24,6 +24,7 @@ type CheckUnitItem struct {
 type CheckView struct {
 	items      []CheckUnitItem
 	filtered   []CheckUnitItem
+	multiFlow  bool
 	search     string
 	cursor     int
 	diagCursor int
@@ -70,6 +71,11 @@ func (v *CheckView) SetReport(rep *service.CheckReport) {
 		return strings.Compare(strings.ToLower(a.FlowName+a.UnitName), strings.ToLower(b.FlowName+b.UnitName))
 	})
 	v.items = items
+	seenFlows := make(map[string]struct{})
+	for _, it := range items {
+		seenFlows[it.FlowName] = struct{}{}
+	}
+	v.multiFlow = len(seenFlows) > 1
 	v.refilter()
 }
 
@@ -164,7 +170,11 @@ func (v *CheckView) renderLeft(w, h int, focused bool, st theme.Styles) string {
 				st.BadgeWarning.Render(fmt.Sprintf("%dW", it.WarningCount)))
 		}
 		nameW := max(10, w-12)
-		label := fmt.Sprintf(" %-*s %s", nameW, Truncate(it.FlowName+" / "+it.UnitName, nameW), badge)
+		display := it.UnitName
+		if v.multiFlow {
+			display = it.UnitName + " · " + it.FlowName
+		}
+		label := fmt.Sprintf(" %-*s %s", nameW, Truncate(display, nameW), badge)
 		if i == v.cursor {
 			b.WriteString(st.ItemSelected.Width(w).Render(label))
 		} else {

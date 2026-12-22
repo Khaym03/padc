@@ -47,9 +47,26 @@ func TestAllViewsRenderAndNavigate(t *testing.T) {
 
 	fv := NewFlowsView()
 	fv.SetData(status, check)
+	// Single flow auto-enters into subflows and shows clean subflow names (no "Orders / Worker").
+	if fv.InFlowList() || fv.ActiveFlow() != "Orders" {
+		t.Fatalf("expected auto-enter into single flow Orders, got inList=%v active=%q", fv.InFlowList(), fv.ActiveFlow())
+	}
 	fv.ToggleSidebar()
-	if got := fv.View(120, 30, FocusLeft, st); !strings.Contains(got, "Orders") || !strings.Contains(got, "Filters") {
-		t.Fatalf("unexpected FlowsView render:\n%s", got)
+	rendered := fv.View(120, 30, FocusLeft, st)
+	if !strings.Contains(rendered, "Orders") || !strings.Contains(rendered, "Worker") || !strings.Contains(rendered, "Filters") {
+		t.Fatalf("unexpected FlowsView render:\n%s", rendered)
+	}
+	if strings.Contains(rendered, "Orders / Worker") {
+		t.Fatalf("subflow rows should not repeat flow prefix:\n%s", rendered)
+	}
+	if !fv.BackToFlows() || !fv.InFlowList() {
+		t.Fatal("expected BackToFlows() to return to flow list")
+	}
+	if flowListView := fv.View(120, 30, FocusLeft, st); !strings.Contains(flowListView, "Projects / Flows") {
+		t.Fatalf("expected flow selector title in flow list view:\n%s", flowListView)
+	}
+	if !fv.EnterFlow() || fv.InFlowList() {
+		t.Fatal("expected EnterFlow() to drill back into Orders")
 	}
 	if mod, ok := fv.NextModified(); !ok || mod.UnitName != "Worker" {
 		t.Fatalf("expected NextModified -> Worker, got %+v ok=%v", mod, ok)
@@ -57,6 +74,23 @@ func TestAllViewsRenderAndNavigate(t *testing.T) {
 	fv.SetFilter(FilterErrors)
 	if fv.RowCount() != 1 {
 		t.Fatalf("FilterErrors row count = %d, want 1", fv.RowCount())
+	}
+
+	// Multiple flows start in the top-level project selector.
+	multiStatus := &service.StatusReport{
+		Flows: []service.FlowStatus{
+			status.Flows[0],
+			{FlowName: "Billing", FlowID: "g-2", Dir: t.TempDir(), Units: []service.UnitStatus{{Name: "Main", RelPath: "Main.robin", State: service.StateSynced}}},
+		},
+	}
+	fvMulti := NewFlowsView()
+	fvMulti.SetData(multiStatus, nil)
+	if !fvMulti.InFlowList() || fvMulti.RowCount() != 2 {
+		t.Fatalf("multi-flow view should start in flow list with 2 flows, got inList=%v count=%d", fvMulti.InFlowList(), fvMulti.RowCount())
+	}
+	fvMulti.Move(1, FocusLeft)
+	if !fvMulti.EnterFlow() || fvMulti.ActiveFlow() != "Billing" {
+		t.Fatalf("expected EnterFlow -> Billing, got %q", fvMulti.ActiveFlow())
 	}
 
 	cv := NewCheckView()
