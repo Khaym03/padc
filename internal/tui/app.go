@@ -85,10 +85,10 @@ type App struct {
 	styles  theme.Styles
 	keys    *keymap.Engine
 
-	tab     Tab
-	focus   views.FocusPane
-	width   int
-	height  int
+	tab      Tab
+	focus    views.FocusPane
+	width    int
+	height   int
 	kbInfo   kb.SourceInfo
 	kbIdx    *kb.Index
 	check    *service.CheckReport
@@ -99,12 +99,12 @@ type App struct {
 	ioView   *views.IOView
 	kbView   *views.KBView
 	conns    *views.ConnectionsView
-	overlay activeOverlay
-	palette *overlay.Palette
-	help    overlay.Help
-	picker  *overlay.ThemePicker
-	confirm overlay.Confirm
-	input   *overlay.Input
+	overlay  activeOverlay
+	palette  *overlay.Palette
+	help     overlay.Help
+	picker   *overlay.ThemePicker
+	confirm  overlay.Confirm
+	input    *overlay.Input
 
 	searching bool
 	searchBuf string
