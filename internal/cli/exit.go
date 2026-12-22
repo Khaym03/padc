@@ -15,17 +15,30 @@ const (
 
 // CodedError carries an explicit exit code and machine-readable error kind.
 type CodedError struct {
-	Code int
-	Kind string
-	Err  error
+	Code   int
+	Kind   string
+	Err    error
+	Silent bool // Suppress writing to stderr when stdout already carries a structured report.
 }
 
 func (e *CodedError) Error() string {
+	if e.Err == nil {
+		return ""
+	}
 	return e.Err.Error()
 }
 
 func (e *CodedError) Unwrap() error {
 	return e.Err
+}
+
+// SilentExitError returns a CodedError that exits with code without writing to stderr.
+func SilentExitError(code int) error {
+	return &CodedError{
+		Code:   code,
+		Kind:   "domain_error",
+		Silent: true,
+	}
 }
 
 // UsageError wraps an error as a CLI usage failure (exit code 2).

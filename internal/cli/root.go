@@ -128,6 +128,9 @@ func NewRootCmd(opts *Options) *cobra.Command {
 		newLearnCmd(opts),
 		newConnectionsCmd(opts),
 		newAliasCmd(opts),
+		newCheckCmd(opts),
+		newKBCmd(opts),
+		newContextCmd(opts),
 	)
 
 	return root
@@ -155,7 +158,9 @@ func executeWithOptions(args []string, opts *Options) int {
 	asJSON := opts.JSON || slices.Contains(args, "--json")
 
 	if coded, ok := errors.AsType[*CodedError](err); ok {
-		writeError(opts.Err, asJSON, coded.Kind, coded.Err)
+		if !coded.Silent {
+			writeError(opts.Err, asJSON, coded.Kind, coded.Err)
+		}
 		return coded.Code
 	}
 
