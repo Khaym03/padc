@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?ifndef ProductVersion?>
+  <?error ProductVersion property not defined?>
+<?endif?>
+
+<?ifndef BinPath?>
+  <?error BinPath property not defined?>
+<?endif?>
+
+<!-- Unique UpgradeCode and ProgramFiles target per architecture (cli/cli pattern) -->
+<?if $(sys.BUILDARCH) = x64?>
+  <?define UpgradeCode = "6AEA5DF4-75C5-4E00-82E0-C11DCC3FB6B9"?>
+  <?define ProgramFilesTarget = "ProgramFiles64Folder"?>
+<?elseif $(sys.BUILDARCH) = arm64?>
+  <?define UpgradeCode = "4FFC5ABA-3B7E-4F11-A5A0-36F2D10AB6DB"?>
+  <?define ProgramFilesTarget = "ProgramFiles64Folder"?>
+<?elseif $(sys.BUILDARCH) = x86?>
+  <?define UpgradeCode = "4EB5C0F0-B297-41D4-9FB7-F7A62DD847EE"?>
+  <?define ProgramFilesTarget = "ProgramFilesFolder"?>
+<?else?>
+  <?error Unsupported target architecture: $(sys.BUILDARCH)?>
+<?endif?>
+
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+
+  <Package Name="padc"
+           Manufacturer="padc"
+           Version="$(var.ProductVersion)"
+           UpgradeCode="$(var.UpgradeCode)"
+           Scope="perMachine"
+           InstallerVersion="500"
+           Compressed="yes">
+
+    <SummaryInformation Description="Power Automate Desktop Classic Robin CLI and TUI"
+                        Manufacturer="padc" />
+
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of !(bind.Property.ProductName) is already installed." />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- Installation layout: C:\Program Files\padc\ -->
+    <StandardDirectory Id="$(var.ProgramFilesTarget)">
+      <Directory Id="INSTALLFOLDER" Name="padc" />
+    </StandardDirectory>
+
+    <!-- Restore INSTALLFOLDER if previously persisted to HKLM registry -->
+    <Property Id="INSTALLFOLDER">
+      <RegistrySearch Id="InstallDirSearch"
+                      Root="HKLM"
+                      Key="SOFTWARE\padc"
+                      Name="InstallDir"
+                      Type="directory" />
+    </Property>
+
+    <Feature Id="DefaultFeature"
+             Title="padc"
+             Level="1"
+             ConfigurableDirectory="INSTALLFOLDER">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="AppBinary">
+        <File Id="AppExe"
+              Name="padc.exe"
+              Source="$(var.BinPath)"
+              KeyPath="yes" />
+
+        <Environment Id="AppSystemPath"
+                     Name="PATH"
+                     Value="[INSTALLFOLDER]"
+                     Action="set"
+                     Part="last"
+                     System="yes"
+                     Permanent="no" />
+      </Component>
+
+      <!-- Persist INSTALLFOLDER so future upgrades remember custom install paths -->
+      <Component Id="PersistInstallDir">
+        <RegistryValue Root="HKLM"
+                       Key="SOFTWARE\padc"
+                       Name="InstallDir"
+                       Type="string"
+                       Value="[INSTALLFOLDER]"
+                       KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- Broadcast WM_SETTINGCHANGE immediately so new PATH takes effect without reboot -->
+    <util:BroadcastEnvironmentChange />
+
+    <!-- Interactive install wizard (automatically skipped during silent /qn GPO/Intune deploys) -->
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+  </Package>
+</Wix>

@@ -1,0 +1,179 @@
+name: Release Windows MSI & Executable
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to build without leading v (e.g. 0.1.0). Does not publish a GitHub Release.'
+        required: true
+        default: '0.1.0'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: fmt + fix + vet + test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check formatting (gofmt)
+        shell: pwsh
+        run: |
+          $unformatted = gofmt -l .
+          if ($unformatted) {
+            Write-Host "Unformatted files:"
+            Write-Host $unformatted
+            exit 1
+          }
+
+      - name: Check Go modernization (go fix -diff)
+        shell: pwsh
+        run: go fix -diff ./...
+
+      - name: Run static analysis (go vet)
+        shell: pwsh
+        run: go vet ./...
+
+      - name: Run tests with race detector
+        shell: pwsh
+        run: go test -race ./...
+
+  build:
+    name: Build Windows (${{ matrix.arch }})
+    needs: test
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            goarch: amd64
+          - arch: arm64
+            goarch: arm64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version from Git tag (Single Source of Truth)
+        id: version
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $ver = "${{ inputs.version }}" -replace '^v', ''
+          } else {
+            $ver = "${{ github.ref_name }}" -replace '^v', ''
+          }
+          if ($ver -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Invalid semantic version '$ver'. Expected Major.Minor.Patch."
+          }
+          "value=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up .NET SDK (for WiX v5 WixToolset.Sdk)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install go-winres
+        shell: pwsh
+        run: go install github.com/tc-hib/go-winres@latest
+
+      - name: Import Authenticode signing certificate (optional)
+        id: cert
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.SIGN_CERT_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.SIGN_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:PFX_BASE64) -or [string]::IsNullOrWhiteSpace($env:PFX_PASSWORD)) {
+            Write-Host "Skipping Authenticode certificate import (secrets not configured)."
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:PFX_BASE64))
+          $securePwd = ConvertTo-SecureString -String $env:PFX_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $securePwd
+          Remove-Item -Path $pfxPath -Force
+          "thumbprint=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Build binary and MSI installer
+        shell: pwsh
+        run: |
+          $buildParams = @{
+            Version = "${{ steps.version.outputs.value }}"
+            Arch    = "${{ matrix.arch }}"
+          }
+          if ("${{ steps.cert.outputs.thumbprint }}" -ne "") {
+            $signtoolDir = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
+              Sort-Object FullName -Descending |
+              Select-Object -First 1 -ExpandProperty DirectoryName
+            if ($signtoolDir) { $env:PATH = "$signtoolDir;$env:PATH" }
+            $buildParams.SignCertThumbprint = "${{ steps.cert.outputs.thumbprint }}"
+          }
+          & .\scripts\build-msi.ps1 @buildParams
+
+      - name: Clean up signing certificate from runner store
+        if: ${{ always() && steps.cert.outputs.thumbprint != '' }}
+        shell: pwsh
+        run: |
+          Remove-Item -Path "Cert:\CurrentUser\My\${{ steps.cert.outputs.thumbprint }}" -Force -ErrorAction SilentlyContinue
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: padc-${{ steps.version.outputs.value }}-${{ matrix.arch }}
+          path: |
+            build/padc-${{ steps.version.outputs.value }}-${{ matrix.arch }}.msi
+            build/padc-${{ steps.version.outputs.value }}-windows-${{ matrix.goarch }}.exe
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    runs-on: windows-latest
+
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          Set-Location release-assets
+          Get-ChildItem -File | Where-Object { $_.Extension -in ".msi", ".exe" } | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Out-File -FilePath "checksums.txt" -Encoding ascii
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/*.msi
+            release-assets/*.exe
+            release-assets/checksums.txt

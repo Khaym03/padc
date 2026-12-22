@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: fmt + fix + vet + test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check formatting (gofmt)
+        shell: pwsh
+        run: |
+          $unformatted = gofmt -l .
+          if ($unformatted) {
+            Write-Host "Unformatted files:"
+            Write-Host $unformatted
+            exit 1
+          }
+
+      - name: Check Go modernization (go fix -diff)
+        shell: pwsh
+        run: go fix -diff ./...
+
+      - name: Run static analysis (go vet)
+        shell: pwsh
+        run: go vet ./...
+
+      - name: Run tests with race detector
+        shell: pwsh
+        run: go test -race ./...
+
+      - name: Build padc binary
+        shell: pwsh
+        run: go build -o build/padc.exe ./cmd/padc
