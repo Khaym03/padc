@@ -38,6 +38,7 @@ func Scan(text string) ScanResult {
 	line := 1
 	i := 0
 	var cur *ScannedStatement
+	var curBare strings.Builder
 
 	addErr := func(ln int, rule, msg, sugg string) {
 		res.Diagnostics = append(res.Diagnostics, Diagnostic{
@@ -52,17 +53,22 @@ func Scan(text string) ScanResult {
 	start := func() {
 		if cur == nil {
 			cur = &ScannedStatement{Line: line}
+			curBare.Reset()
 		}
 	}
 	finish := func() {
-		if cur != nil && strings.TrimSpace(cur.Bare) != "" {
-			cur.Bare = strings.TrimSpace(cur.Bare)
-			res.Statements = append(res.Statements, *cur)
+		if cur != nil {
+			bare := strings.TrimSpace(curBare.String())
+			if bare != "" {
+				cur.Bare = bare
+				res.Statements = append(res.Statements, *cur)
+			}
 		}
 		cur = nil
+		curBare.Reset()
 	}
 	atLineStart := func() bool {
-		return cur == nil || strings.TrimSpace(cur.Bare) == ""
+		return cur == nil || strings.TrimSpace(curBare.String()) == ""
 	}
 
 	for i < len(text) {
@@ -115,14 +121,17 @@ func Scan(text string) ScanResult {
 			}
 		}
 
-		if c == '#' && cur != nil && len(cur.Bare) > 0 && (cur.Bare[len(cur.Bare)-1] == ' ' || cur.Bare[len(cur.Bare)-1] == '\t') {
-			nl := strings.IndexByte(text[i:], '\n')
-			if nl < 0 {
-				i = len(text)
-			} else {
-				i += nl
+		if c == '#' && cur != nil && curBare.Len() > 0 {
+			s := curBare.String()
+			if s[len(s)-1] == ' ' || s[len(s)-1] == '\t' {
+				nl := strings.IndexByte(text[i:], '\n')
+				if nl < 0 {
+					i = len(text)
+				} else {
+					i += nl
+				}
+				continue
 			}
-			continue
 		}
 
 		if strings.HasPrefix(text[i:], "$'''") {
@@ -224,12 +233,12 @@ func Scan(text string) ScanResult {
 					"string literal never closes (a trailing backslash before ''' escapes the quote)",
 					`write \\''' to end a string with a backslash`)
 			}
-			cur.Bare += `""`
+			curBare.WriteString(`""`)
 			continue
 		}
 
 		start()
-		cur.Bare += string(c)
+		curBare.WriteByte(c)
 		i++
 	}
 	finish()
