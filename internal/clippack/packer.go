@@ -82,6 +82,32 @@ func (m MissingRef) String() string {
 	return base
 }
 
+// IssueSummary describes syntax errors and unresolved references in a short, single-line form
+// such as "2 errors, 1 missing ref". It returns "" when the unit is clean.
+func (r PackResult) IssueSummary() string {
+	errs := 0
+	for _, iss := range r.LintIssues {
+		if iss.Severity == robin.SeverityError {
+			errs++
+		}
+	}
+	var parts []string
+	if errs > 0 {
+		parts = append(parts, countLabel(errs, "error"))
+	}
+	if missing := len(r.MissingControls) + len(r.MissingImages) + len(r.MissingConnections); missing > 0 {
+		parts = append(parts, countLabel(missing, "missing ref"))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func countLabel(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
 // HasBlockingErrors reports whether validation found any syntax error or unresolved control/image reference.
 // MissingConnections are reported separately because PAD may still reject cloud actions if omitted,
 // so callers can surface a clear error or allow -force.

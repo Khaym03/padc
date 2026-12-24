@@ -224,3 +224,34 @@ func TestPackUnitAutoResolvesPlaceholderConnection(t *testing.T) {
 		t.Fatalf("expected @@connectionDisplayName to be updated in payload:\n%s", res.Payload)
 	}
 }
+
+func TestPackResultIssueSummary(t *testing.T) {
+	lintErr := robin.LintIssue{Severity: robin.SeverityError, Line: 1, Message: "bad"}
+	lintWarn := robin.LintIssue{Severity: robin.SeverityWarning, Line: 2, Message: "meh"}
+	ref := MissingRef{Line: 3, Reference: "x"}
+
+	for _, tc := range []struct {
+		name string
+		res  PackResult
+		want string
+	}{
+		{"clean", PackResult{}, ""},
+		{"warnings only", PackResult{LintIssues: []robin.LintIssue{lintWarn}}, ""},
+		{"one error", PackResult{LintIssues: []robin.LintIssue{lintErr, lintWarn}}, "1 error"},
+		{"one missing ref", PackResult{MissingControls: []MissingRef{ref}}, "1 missing ref"},
+		{
+			"errors and all ref kinds",
+			PackResult{
+				LintIssues:         []robin.LintIssue{lintErr, lintErr},
+				MissingControls:    []MissingRef{ref},
+				MissingImages:      []MissingRef{ref},
+				MissingConnections: []MissingRef{ref},
+			},
+			"2 errors, 3 missing refs",
+		},
+	} {
+		if got := tc.res.IssueSummary(); got != tc.want {
+			t.Errorf("%s: IssueSummary() = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
