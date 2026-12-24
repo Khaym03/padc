@@ -33,22 +33,30 @@ func (Help) View(width, height int, st theme.Styles) string {
 		rows  [][2]string
 	}{
 		{
+			title: "Apply a flow in PAD (tab 1)",
+			rows: [][2]string{
+				{"Enter", "Open project · copy marked value and go on"},
+				{"p", "Show only pending steps"},
+				{"e", "After saving in PAD: confirm what was applied"},
+				{"yy / yd / yv", "Copy code (or name) · description · default"},
+			},
+		},
+		{
 			title: "Navigation",
 			rows: [][2]string{
 				{"j / k, Ctrl-d / u", "Move cursor / half page (supports counts: 5j, 50k)"},
 				{"gg / G, 5gg", "Jump to top / bottom / line (:12 for arbitrary row)"},
-				{"h / l, Tab", "Switch focus between left and right panes"},
-				{"1 2 3 4 5", "Flows & Sync · Check · I/O · Action KB · Connections"},
+				{"h / l, Tab", "Switch pane · in Flow, Tab walks the values in order"},
+				{"1 2 3 4", "Flow · Check · Action KB · Connections"},
 			},
 		},
 		{
 			title: "Sync & Actions",
 			rows: [][2]string{
-				{"yy / yb / yn", "Clip unit · Day-0 bootstrap · Next modified"},
-				{"Enter / yd / yv (I/O)", "Copy name/field · Copy description · Copy default value"},
+				{"yb / yn", "Clip Day-0 bootstrap · next pending code"},
 				{"L / e / E", "Learn from PAD Ctrl+C · Export selected · Export all"},
-				{"r", "Rename / alias selected project (persists to ~/.padc/names.json)"},
-				{"c / x / u", "Re-run 3-layer check · Copy AI Context Pack · Update KB"},
+				{"r", "Rename / alias selected project"},
+				{"c / x / u", "Re-run check · Copy AI Context Pack · Update KB"},
 				{"v / V", "Toggle visual multi-select"},
 			},
 		},

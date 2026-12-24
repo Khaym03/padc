@@ -2,9 +2,9 @@
 // supporting numeric counts (5j, 50k, 5gg), multi-key chords (gg, yy, yb, yn, f*),
 // and visual selection mode.
 //
-// Design note on 1..5 vs counts: pressing 1..5 with no active count immediately
-// switches views ([1] Flows, [2] Check, [3] I/O, [4] Action KB, [5] Connections).
-// Digits 6..9 start a numeric count immediately, and any digit 0..9 extends an
+// Design note on 1..4 vs counts: pressing 1..4 with no active count immediately
+// switches views ([1] Flow, [2] Check, [3] Action KB, [4] Connections).
+// Digits 5..9 start a numeric count immediately, and any digit 0..9 extends an
 // active count (e.g. 60j, 62G). For arbitrary line jumps such as row 12, use :12.
 package keymap
 
@@ -37,7 +37,6 @@ const (
 	ActionToggleFocus
 	ActionViewFlows
 	ActionViewCheck
-	ActionViewIO
 	ActionViewKB
 	ActionViewConnections
 	ActionStartSearch
@@ -66,6 +65,7 @@ const (
 	ActionFilterModified
 	ActionFilterConflicts
 	ActionFilterAll
+	ActionTogglePending
 	ActionToggleSidebar
 	ActionCancel
 	ActionQuit
@@ -123,7 +123,7 @@ func (e *Engine) PendingHint() string {
 		}
 		return "g → [g] top"
 	case "y":
-		return "y → [y] clip/name  [d] desc  [v] default  [b] bootstrap  [n] next modified"
+		return "y → [y] code/name  [d] desc  [v] default  [b] bootstrap  [n] next pending code"
 	case "f":
 		return "f → [e] errors  [m] modified/module  [c] conflicts  [a] all  [f] sidebar"
 	}
@@ -187,7 +187,7 @@ func (e *Engine) Handle(key string) Result {
 		return Result{Action: ActionNone}
 	}
 
-	// Digit handling: 1..5 switch tabs when no count is active; 6..9 start counts; 0..9 extend active count.
+	// Digit handling: 1..4 switch tabs when no count is active; 5..9 start counts; 0..9 extend active count.
 	if len(key) == 1 && key[0] >= '0' && key[0] <= '9' {
 		if e.countBuf == "" {
 			switch key[0] {
@@ -196,10 +196,8 @@ func (e *Engine) Handle(key string) Result {
 			case '2':
 				return Result{Action: ActionViewCheck}
 			case '3':
-				return Result{Action: ActionViewIO}
-			case '4':
 				return Result{Action: ActionViewKB}
-			case '5':
+			case '4':
 				return Result{Action: ActionViewConnections}
 			case '0':
 				return Result{Action: ActionGoTop}
@@ -290,6 +288,8 @@ func (e *Engine) Handle(key string) Result {
 		return res(ActionUpdateKB)
 	case "r":
 		return res(ActionRenameFlow)
+	case "p":
+		return res(ActionTogglePending)
 	case "enter":
 		return res(ActionActivate)
 	case "q", "ctrl+c":

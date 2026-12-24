@@ -25,13 +25,12 @@ import (
 	"github.com/Khaym03/padc/internal/tui/views"
 )
 
-// Tab identifies one of the 5 main TUI views.
+// Tab identifies one of the 4 main TUI views.
 type Tab int
 
 const (
 	TabFlows Tab = iota
 	TabCheck
-	TabIO
 	TabKB
 	TabConnections
 )
@@ -68,6 +67,7 @@ type refreshDoneMsg struct {
 	kbIdx       *kb.Index
 	kbInfo      kb.SourceInfo
 	changedFile string
+	ioErr       error
 	err         error
 }
 
@@ -76,6 +76,15 @@ type actionResultMsg struct {
 	text          string
 	refresh       bool
 	newActiveFlow string
+}
+
+// stepCopiedMsg reports a value copied from the Flow tab so the cursor can move on.
+type stepCopiedMsg struct {
+	step    views.Step
+	field   int
+	advance bool
+	kind    flashKind
+	text    string
 }
 
 // App is the root Bubble Tea v2 model for padc.
@@ -97,7 +106,6 @@ type App struct {
 	ioReport *service.FlowIOReport
 	flows    *views.FlowsView
 	checks   *views.CheckView
-	ioView   *views.IOView
 	kbView   *views.KBView
 	conns    *views.ConnectionsView
 	overlay  activeOverlay
@@ -132,7 +140,6 @@ func NewApp(svc *service.Service, cfg config.Config, cfgPath string) *App {
 		height:  30,
 		flows:   views.NewFlowsView(),
 		checks:  views.NewCheckView(),
-		ioView:  views.NewIOView(),
 		kbView:  views.NewKBView(),
 		conns:   views.NewConnectionsView(),
 	}
@@ -187,6 +194,8 @@ func (a *App) refreshAllCmd(changedFile string) tea.Cmd {
 		}
 		if ioRep, err := svc.FlowIO(service.FlowIORequest{OutDir: flowsDir}); err == nil {
 			msg.ioReport = &ioRep
+		} else if st := msg.status; st != nil && len(st.Flows) > 0 {
+			msg.ioErr = err // Otherwise variables would silently go missing from the steps.
 		}
 		if conns, err := svc.Connections(service.ConnectionsRequest{OutDir: flowsDir}); err == nil {
 			msg.conns = conns
@@ -273,11 +282,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.check = m.check
 			a.checks.SetReport(m.check)
 		}
-		a.flows.SetData(a.status, a.check)
 		if m.ioReport != nil {
 			a.ioReport = m.ioReport
 		}
-		a.ioView.SetData(a.ioReport, a.flows.SelectedFlowName())
+		a.flows.SetData(a.status, a.check, a.ioReport)
 		if m.kbIdx != nil && a.kbIdx == nil {
 			a.kbIdx = m.kbIdx
 			a.kbView.SetIndex(m.kbIdx)
@@ -293,6 +301,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			a.setFlash(flashInfo, fmt.Sprintf("● %s updated · %d errors · press yy to clip", filepath.Base(m.changedFile), errs))
 		}
+		if m.ioErr != nil {
+			a.setFlash(flashError, "variables not updated: "+m.ioErr.Error())
+		}
 		return a, nil
 
 	case actionResultMsg:
@@ -303,6 +314,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.refresh {
 			return a, a.refreshAllCmd("")
 		}
+		return a, nil
+
+	case stepCopiedMsg:
+		text := m.text
+		if m.advance {
+			if hint := a.flows.Advance(m.step, m.field); hint != "" {
+				text += " · " + hint
+			}
+		} else {
+			a.flows.MarkCopied(m.step)
+		}
+		a.setFlash(m.kind, text)
 		return a, nil
 
 	case tea.KeyPressMsg:
@@ -412,14 +435,17 @@ func (a *App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return a.dispatchAction(res)
 }
 
+func (a *App) setFocus(f views.FocusPane) {
+	a.focus = f
+	a.flows.SetFocus(f)
+}
+
 func (a *App) applySearch(q string) {
 	switch a.tab {
 	case TabFlows:
 		a.flows.SetSearch(q)
 	case TabCheck:
 		a.checks.SetSearch(q)
-	case TabIO:
-		a.ioView.SetSearch(q)
 	case TabKB:
 		a.kbView.SetSearch(q)
 	}
@@ -443,22 +469,22 @@ func (a *App) dispatchAction(res keymap.Result) (tea.Model, tea.Cmd) {
 		a.tab = TabFlows
 	case keymap.ActionViewCheck:
 		a.tab = TabCheck
-	case keymap.ActionViewIO:
-		a.tab = TabIO
-		a.ioView.SetActiveFlow(a.flows.SelectedFlowName())
 	case keymap.ActionViewKB:
 		a.tab = TabKB
 	case keymap.ActionViewConnections:
 		a.tab = TabConnections
 	case keymap.ActionFocusLeft:
-		a.focus = views.FocusLeft
+		a.setFocus(views.FocusLeft)
 	case keymap.ActionFocusRight:
-		a.focus = views.FocusRight
+		a.setFocus(views.FocusRight)
 	case keymap.ActionToggleFocus:
-		if a.focus == views.FocusLeft {
-			a.focus = views.FocusRight
-		} else {
-			a.focus = views.FocusLeft
+		switch {
+		case a.focus == views.FocusLeft:
+			a.setFocus(views.FocusRight)
+		case a.tab == TabFlows && a.flows.NextField():
+			// Tab walks through the values before going back to the list.
+		default:
+			a.setFocus(views.FocusLeft)
 		}
 	case keymap.ActionMoveDown:
 		a.moveActive(n)
@@ -506,9 +532,6 @@ func (a *App) dispatchAction(res keymap.Result) (tea.Model, tea.Cmd) {
 		a.setFlash(flashInfo, "filter: ERRORS")
 	case keymap.ActionFilterModified:
 		switch a.tab {
-		case TabIO:
-			f := a.ioView.CycleFilter()
-			a.setFlash(flashInfo, "I/O filter: "+f)
 		case TabKB:
 			mod := a.kbView.CycleModule()
 			a.setFlash(flashInfo, "KB module: "+mod)
@@ -520,48 +543,50 @@ func (a *App) dispatchAction(res keymap.Result) (tea.Model, tea.Cmd) {
 		a.flows.SetFilter(views.FilterConflicts)
 		a.setFlash(flashInfo, "filter: CONFLICT")
 	case keymap.ActionFilterAll:
-		if a.tab == TabIO {
-			a.ioView.SetFilter(views.IOFilterAll)
-			a.setFlash(flashInfo, "I/O filter: ALL")
-		} else {
+		a.flows.SetFilter(views.FilterAll)
+		a.setFlash(flashInfo, "filter: ALL")
+	case keymap.ActionTogglePending:
+		if a.tab != TabFlows {
+			return a, nil
+		}
+		if a.flows.Filter() == views.FilterPending {
 			a.flows.SetFilter(views.FilterAll)
 			a.setFlash(flashInfo, "filter: ALL")
+		} else {
+			a.flows.SetFilter(views.FilterPending)
+			a.setFlash(flashInfo, "filter: PENDING · p to show all")
 		}
 	case keymap.ActionToggleSidebar:
 		a.flows.ToggleSidebar()
 	case keymap.ActionActivate:
 		if a.tab == TabFlows && a.flows.InFlowList() {
 			a.flows.EnterFlow()
-			a.ioView.SetActiveFlow(a.flows.SelectedFlowName())
-		} else if a.tab == TabIO {
-			return a, a.yankIOCmd("auto", a.focus == views.FocusRight)
+		} else if a.tab == TabFlows {
+			return a, a.copyFieldCmd()
 		} else if a.tab == TabKB && a.focus == views.FocusRight {
 			if a.kbView.JumpToSibling() {
-				a.focus = views.FocusLeft
+				a.setFocus(views.FocusLeft)
 			}
 		}
 	case keymap.ActionYankClip:
-		if a.tab == TabIO {
-			return a, a.yankIOCmd("auto", false)
-		}
 		return a, a.yankCmd(false)
 	case keymap.ActionYankDescription:
-		if a.tab == TabIO {
-			return a, a.yankIOCmd("description", false)
+		if s, ok := a.flows.SelectedStep(); ok && a.tab == TabFlows {
+			return a, a.copyTextCmd(s.Name, "description", s.Description)
 		}
 	case keymap.ActionYankDefaultValue:
-		if a.tab == TabIO {
-			return a, a.yankIOCmd("default", false)
+		if s, ok := a.flows.SelectedStep(); ok && a.tab == TabFlows {
+			return a, a.copyTextCmd(s.Name, "default value", s.Default)
 		}
 	case keymap.ActionYankBootstrap:
 		return a, a.yankCmd(true)
 	case keymap.ActionYankNextModified:
-		row, ok := a.flows.NextModified()
+		s, ok := a.flows.NextPendingUnit()
 		if !ok {
-			a.setFlash(flashInfo, "no MODIFIED units pending")
+			a.setFlash(flashInfo, "no new or modified units pending")
 			return a, nil
 		}
-		return a, a.clipUnitCmd(row, false)
+		return a, a.clipStepCmd(s, 0, false)
 	case keymap.ActionLearnClip:
 		return a, a.learnCmd()
 	case keymap.ActionExportSelected:
@@ -598,13 +623,13 @@ func (a *App) dispatchCommandID(id string) (tea.Model, tea.Cmd) {
 		a.tab = TabFlows
 	case "view_check":
 		a.tab = TabCheck
-	case "view_io":
-		a.tab = TabIO
-		a.ioView.SetActiveFlow(a.flows.SelectedFlowName())
 	case "view_kb":
 		a.tab = TabKB
 	case "view_connections":
 		a.tab = TabConnections
+	case "pending":
+		a.tab = TabFlows
+		return a.dispatchAction(keymap.Result{Action: keymap.ActionTogglePending})
 	case "clip":
 		return a, a.yankCmd(false)
 	case "clip_bootstrap":
@@ -655,8 +680,6 @@ func (a *App) moveActive(delta int) {
 		a.flows.Move(delta, a.focus)
 	case TabCheck:
 		a.checks.Move(delta, a.focus)
-	case TabIO:
-		a.ioView.Move(delta, a.focus)
 	case TabKB:
 		a.kbView.Move(delta, a.focus)
 	case TabConnections:
@@ -670,8 +693,6 @@ func (a *App) goTopActive(n int) {
 		a.flows.GoTop(n)
 	case TabCheck:
 		a.checks.GoTop(n)
-	case TabIO:
-		a.ioView.GoTop(n)
 	case TabKB:
 		a.kbView.GoTop(n)
 	case TabConnections:
@@ -685,54 +706,10 @@ func (a *App) goBottomActive() {
 		a.flows.GoBottom()
 	case TabCheck:
 		a.checks.GoBottom()
-	case TabIO:
-		a.ioView.GoBottom()
 	case TabKB:
 		a.kbView.GoBottom()
 	case TabConnections:
 		a.conns.GoBottom()
-	}
-}
-
-func (a *App) yankIOCmd(mode string, advance bool) tea.Cmd {
-	it, ok := a.ioView.SelectedItem()
-	if !ok {
-		return nil
-	}
-	var label, text string
-	switch mode {
-	case "description":
-		label = "description"
-		text = it.Description
-	case "default":
-		label = "default value"
-		text = it.DefaultValue
-	default:
-		if a.focus == views.FocusRight {
-			if f, fok := a.ioView.SelectedField(); fok {
-				label = strings.ToLower(f.Label)
-				text = f.Value
-			}
-		} else {
-			label = "name"
-			text = it.Name
-		}
-	}
-	if strings.TrimSpace(text) == "" {
-		a.setFlash(flashInfo, fmt.Sprintf("no %s for %s", label, it.Name))
-		return nil
-	}
-	nextHint := ""
-	if advance && a.focus == views.FocusRight {
-		if nf, nok := a.ioView.AdvanceField(); nok {
-			nextHint = fmt.Sprintf(" · next: %s %s", nf.Label, views.Truncate(nf.Value, 24))
-		}
-	}
-	return func() tea.Msg {
-		if err := clipboard.WriteText(text); err != nil {
-			return actionResultMsg{kind: flashError, text: "copy failed: " + err.Error()}
-		}
-		return actionResultMsg{kind: flashSuccess, text: fmt.Sprintf("copied %s for %s%s", label, it.Name, nextHint)}
 	}
 }
 
@@ -753,11 +730,69 @@ func (a *App) yankCmd(bootstrap bool) tea.Cmd {
 			return actionResultMsg{kind: flashSuccess, text: "copied example for " + act.ActionID}
 		}
 	}
-	row, ok := a.flows.Selected()
-	if !ok {
+	s, ok := a.flows.SelectedStep()
+	switch {
+	case !ok:
+		return nil
+	case s.HasCode && bootstrap:
+		return a.clipUnitCmd(s.Unit, true)
+	case s.HasCode:
+		return a.clipStepCmd(s, 0, false)
+	case s.Kind == views.StepVariable && !bootstrap && a.tab == TabFlows:
+		return a.copyTextCmd(s.Name, "name", s.Name)
+	}
+	a.setFlash(flashInfo, s.Name+" has no code to copy")
+	return nil
+}
+
+// copyFieldCmd copies the highlighted field and then moves on to whatever comes next.
+func (a *App) copyFieldCmd() tea.Cmd {
+	s, ok := a.flows.SelectedStep()
+	f, i, fok := a.flows.SelectedField()
+	if !ok || !fok {
 		return nil
 	}
-	return a.clipUnitCmd(row, bootstrap)
+	if f.Code {
+		if s.State == service.StateOutdated {
+			a.setFlash(flashInfo, "PAD has a newer version · press e to export it (yy copies anyway)")
+			return nil
+		}
+		return a.clipStepCmd(s, i, true)
+	}
+	svc := a.svc
+	return func() tea.Msg {
+		if err := svc.CopyText(f.Value); err != nil {
+			return actionResultMsg{kind: flashError, text: "copy failed: " + err.Error()}
+		}
+		text := fmt.Sprintf("copied %s of %s", strings.ToLower(f.Label), s.Name)
+		return stepCopiedMsg{step: s, field: i, advance: true, kind: flashSuccess, text: text}
+	}
+}
+
+func (a *App) copyTextCmd(name, label, text string) tea.Cmd {
+	if strings.TrimSpace(text) == "" {
+		a.setFlash(flashInfo, fmt.Sprintf("no %s for %s", label, name))
+		return nil
+	}
+	svc := a.svc
+	return func() tea.Msg {
+		if err := svc.CopyText(text); err != nil {
+			return actionResultMsg{kind: flashError, text: "copy failed: " + err.Error()}
+		}
+		return actionResultMsg{kind: flashSuccess, text: fmt.Sprintf("copied %s of %s", label, name)}
+	}
+}
+
+// clipStepCmd clips the step's Robin unit and records it as copied, optionally moving on.
+func (a *App) clipStepCmd(s views.Step, field int, advance bool) tea.Cmd {
+	clip := a.clipUnitCmd(s.Unit, false)
+	return func() tea.Msg {
+		msg := clip()
+		if res, ok := msg.(actionResultMsg); ok && res.kind != flashError {
+			return stepCopiedMsg{step: s, field: field, advance: advance, kind: res.kind, text: res.text}
+		}
+		return msg
+	}
 }
 
 func (a *App) clipUnitCmd(row views.FlowRow, bootstrap bool) tea.Cmd {
@@ -936,8 +971,6 @@ func (a *App) View() tea.View {
 			body = a.flows.View(a.width, bh, a.focus, st)
 		case TabCheck:
 			body = a.checks.View(a.width, bh, a.focus, st)
-		case TabIO:
-			body = a.ioView.View(a.width, bh, a.focus, st)
 		case TabKB:
 			body = a.kbView.View(a.width, bh, a.focus, st)
 		case TabConnections:
@@ -955,7 +988,7 @@ func (a *App) View() tea.View {
 }
 
 func (a *App) renderHeader(st theme.Styles) string {
-	tabs := []string{"1 Flows", "2 Check", "3 I/O", "4 Action KB", "5 Connections"}
+	tabs := []string{"1 Flow", "2 Check", "3 Action KB", "4 Connections"}
 	renderedTabs := make([]string, len(tabs))
 	for i, label := range tabs {
 		if Tab(i) == a.tab {
@@ -1002,17 +1035,25 @@ func (a *App) renderFooter(st theme.Styles) string {
 	if a.keys.Mode() == keymap.ModeVisual {
 		modeTag = "[VISUAL]  "
 	}
-	line2 := st.HelpBar.Render(modeTag + "j/k move · 1-5 views · / search · : palette · yy clip · L learn · c check · T theme · D density · ? help · q quit")
+	help := "j/k move · 1-4 views · / search · : palette · yy clip · L learn · c check · T theme · D density · ? help · q quit"
+	if a.tab == TabFlows {
+		if a.flows.InFlowList() {
+			help = "Enter open · j/k move · E export all · 1-4 views · / search · ? help · q quit"
+		} else {
+			help = "Enter copy & next · Tab values · j/k move · p pending · e confirm · Esc back · ? help · q quit"
+		}
+	}
+	line2 := st.HelpBar.Render(modeTag + help)
 	return line1 + "\n" + line2
 }
 
 func paletteCommands() []overlay.Command {
 	return []overlay.Command{
-		{ID: "view_flows", Label: "View: Flows & Sync", Shortcut: "1", Category: "View"},
+		{ID: "view_flows", Label: "View: Flow", Shortcut: "1", Category: "View"},
 		{ID: "view_check", Label: "View: Check Diagnostics", Shortcut: "2", Category: "View"},
-		{ID: "view_io", Label: "View: I/O & Subflows", Shortcut: "3", Category: "View"},
-		{ID: "view_kb", Label: "View: Action KB", Shortcut: "4", Category: "View"},
-		{ID: "view_connections", Label: "View: Connections & KB", Shortcut: "5", Category: "View"},
+		{ID: "view_kb", Label: "View: Action KB", Shortcut: "3", Category: "View"},
+		{ID: "view_connections", Label: "View: Connections & KB", Shortcut: "4", Category: "View"},
+		{ID: "pending", Label: "Show only pending steps", Shortcut: "p", Category: "Sync"},
 		{ID: "clip", Label: "Clip selected unit", Shortcut: "yy", Category: "Sync"},
 		{ID: "clip_bootstrap", Label: "Clip Day-0 bootstrap", Shortcut: "yb", Category: "Sync"},
 		{ID: "learn", Label: "Learn from PAD Ctrl+C", Shortcut: "L", Category: "Sync"},

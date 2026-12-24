@@ -1,5 +1,5 @@
 // Package views implements padc's 4 split-pane TUI views:
-// Flows & Sync, Check, Action KB, and Connections & KB.
+// Flow, Check, Action KB, and Connections & KB.
 package views
 
 import (
@@ -20,7 +20,7 @@ const (
 	FocusRight
 )
 
-// FilterMode selects the active list filter in Flows & Sync.
+// FilterMode selects the active list filter in the Flow tab.
 type FilterMode int
 
 const (
@@ -28,6 +28,7 @@ const (
 	FilterErrors
 	FilterModified
 	FilterConflicts
+	FilterPending
 )
 
 // Label returns a concise display label for f.
@@ -39,8 +40,26 @@ func (f FilterMode) Label() string {
 		return "MODIFIED"
 	case FilterConflicts:
 		return "CONFLICT"
+	case FilterPending:
+		return "PENDING"
 	default:
 		return "ALL"
+	}
+}
+
+// matches reports whether s is visible under f.
+func (f FilterMode) matches(s Step) bool {
+	switch f {
+	case FilterErrors:
+		return s.Unit.ErrorCount > 0
+	case FilterModified:
+		return s.State == service.StateModified
+	case FilterConflicts:
+		return s.State == service.StateConflict
+	case FilterPending:
+		return s.Pending()
+	default:
+		return true
 	}
 }
 
@@ -116,19 +135,19 @@ func SplitPane(sidebar, left, right string, showSidebar bool, width, height int,
 	return lipgloss.JoinHorizontal(lipgloss.Top, parts...)
 }
 
-// BadgeForState renders a compact colored badge for a unit sync state.
-func BadgeForState(state service.UnitState, st theme.Styles) string {
+// stateLabel returns the icon, plain-word label, and style describing a sync state.
+func stateLabel(state service.UnitState, st theme.Styles) (icon, label string, style lipgloss.Style) {
 	switch state {
 	case service.StateModified:
-		return st.BadgeModified.Render("MOD")
+		return "●", "modified", st.BadgeModified
 	case service.StateConflict:
-		return st.BadgeConflict.Render("CNF")
+		return "!", "conflict", st.BadgeConflict
 	case service.StateOutdated:
-		return st.BadgeOutdated.Render("OUT")
+		return "↓", "outdated", st.BadgeOutdated
 	case service.StateNew:
-		return st.BadgeNew.Render("NEW")
+		return "●", "new", st.BadgeNew
 	default:
-		return st.BadgeSynced.Render("SYN")
+		return "✓", "", st.BadgeSynced
 	}
 }
 

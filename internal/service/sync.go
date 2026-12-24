@@ -159,6 +159,11 @@ func (s *Service) Clip(req ClipRequest) (ClipReport, error) {
 	return report, nil
 }
 
+// CopyText writes plain text to the clipboard.
+func (s *Service) CopyText(text string) error {
+	return s.opts.Clipboard.WriteText(text)
+}
+
 // LearnRequest configures absorbing a PAD Designer clipboard payload.
 type LearnRequest struct {
 	Flow         string
