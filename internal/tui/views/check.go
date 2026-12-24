@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"charm.land/lipgloss/v2"
+
 	"github.com/Khaym03/padc/internal/robin"
 	"github.com/Khaym03/padc/internal/service"
 	"github.com/Khaym03/padc/internal/tui/theme"
@@ -28,6 +30,10 @@ type CheckView struct {
 	search     string
 	cursor     int
 	diagCursor int
+
+	// A selected diagnostic taller than the pane is scrolled line by line before moving to the next one.
+	diagScroll   int
+	diagOverflow int // Lines of the selected diagnostic that do not fit, as of the last render.
 }
 
 // NewCheckView constructs an empty CheckView.
@@ -89,12 +95,27 @@ func (v *CheckView) SetSearch(q string) {
 func (v *CheckView) Move(delta int, focus FocusPane) {
 	if focus == FocusRight {
 		if cur, ok := v.Selected(); ok {
-			v.diagCursor = ClampCursor(v.diagCursor+delta, len(cur.Diagnostics))
+			v.moveDiag(delta, len(cur.Diagnostics))
 		}
 		return
 	}
 	v.cursor = ClampCursor(v.cursor+delta, len(v.filtered))
-	v.diagCursor = 0
+	v.resetDiag()
+}
+
+func (v *CheckView) moveDiag(delta, total int) {
+	if scroll := min(max(v.diagScroll+delta, 0), v.diagOverflow); scroll != v.diagScroll {
+		v.diagScroll = scroll
+		return
+	}
+	if next := ClampCursor(v.diagCursor+delta, total); next != v.diagCursor {
+		v.resetDiag()
+		v.diagCursor = next
+	}
+}
+
+func (v *CheckView) resetDiag() {
+	v.diagCursor, v.diagScroll, v.diagOverflow = 0, 0, 0
 }
 
 // GoTop jumps to the first row (or 1-based row n).
@@ -104,13 +125,13 @@ func (v *CheckView) GoTop(n int) {
 	} else {
 		v.cursor = 0
 	}
-	v.diagCursor = 0
+	v.resetDiag()
 }
 
 // GoBottom jumps to the last unit.
 func (v *CheckView) GoBottom() {
 	v.cursor = ClampCursor(len(v.filtered)-1, len(v.filtered))
-	v.diagCursor = 0
+	v.resetDiag()
 }
 
 // Selected returns the highlighted CheckUnitItem.
@@ -134,7 +155,7 @@ func (v *CheckView) refilter() {
 	}
 	v.filtered = out
 	v.cursor = ClampCursor(v.cursor, len(v.filtered))
-	v.diagCursor = 0
+	v.resetDiag()
 }
 
 // View renders the Check split-pane view.
@@ -198,36 +219,75 @@ func (v *CheckView) renderRight(w, h int, focused bool, st theme.Styles) string 
 		b.WriteString(st.DetailHeading.Render("  " + heading))
 	}
 	b.WriteByte('\n')
-	b.WriteString(st.Hairline.Render(strings.Repeat("─", max(10, w-2))) + "\n")
+	b.WriteString(st.Hairline.Render(strings.Repeat("─", max(10, w-2))))
 
 	if len(it.Diagnostics) == 0 {
-		b.WriteString(st.BadgeSynced.Render("  ✓ Clean — zero errors or warnings across all layers."))
+		b.WriteString("\n" + st.BadgeSynced.Render("  ✓ Clean — zero errors or warnings across all layers."))
 		return b.String()
 	}
 
-	avail := max(1, (h-3)/3)
-	start, end := WindowSlice(len(it.Diagnostics), v.diagCursor, avail)
-	for i := start; i < end; i++ {
-		d := it.Diagnostics[i]
-		prefix := "  "
-		if i == v.diagCursor {
-			prefix = "› "
+	// The heading may wrap on narrow panes, so measure it instead of assuming a fixed height.
+	avail := max(1, h-lipgloss.Height(lipgloss.NewStyle().Width(w).Render(b.String())))
+
+	var lines []string
+	selStart, selEnd := 0, 0
+	for i, d := range it.Diagnostics {
+		selected := i == v.diagCursor
+		if selected {
+			selStart = len(lines)
 		}
-		loc := fmt.Sprintf("L%d", d.Line)
-		if d.Line <= 0 {
-			loc = "flow"
-		}
-		header := fmt.Sprintf("%s%s %s %s", prefix, BadgeForLayer(d.Layer, st), loc, d.Rule)
-		if i == v.diagCursor {
-			b.WriteString(st.ItemSelected.Width(w).Render(Truncate(header, w)))
-		} else {
-			b.WriteString(header)
-		}
-		b.WriteByte('\n')
-		b.WriteString("    " + st.DetailValue.Render(Truncate(d.Message, max(10, w-6))) + "\n")
-		if d.Suggestion != "" {
-			b.WriteString("    " + st.BadgeModified.Render("hint: "+Truncate(d.Suggestion, max(10, w-12))) + "\n")
+		lines = append(lines, renderDiagnostic(d, w, selected, st)...)
+		if selected {
+			selEnd = len(lines)
 		}
 	}
-	return strings.TrimRight(b.String(), "\n")
+
+	v.diagOverflow = max(0, selEnd-selStart-avail)
+	v.diagScroll = min(v.diagScroll, v.diagOverflow)
+	start := selStart + v.diagScroll
+	if v.diagOverflow == 0 {
+		// Keep the whole selected diagnostic visible, centered when there is room.
+		start = max(0, min(selStart-(avail-(selEnd-selStart))/2, len(lines)-avail))
+	}
+	for _, ln := range lines[start:min(start+avail, len(lines))] {
+		b.WriteString("\n" + ln)
+	}
+	return b.String()
+}
+
+// renderDiagnostic renders one header line followed by the full message and hint wrapped to width w.
+func renderDiagnostic(d robin.Diagnostic, w int, selected bool, st theme.Styles) []string {
+	prefix := "  "
+	if selected {
+		prefix = "› "
+	}
+	loc := fmt.Sprintf("L%d", d.Line)
+	if d.Line <= 0 {
+		loc = "flow"
+	}
+	header := fmt.Sprintf("%s%s %s ", prefix, BadgeForLayer(d.Layer, st), loc)
+	ruleW := w - lipgloss.Width(header)
+	if selected {
+		ruleW -= st.ItemSelected.GetHorizontalPadding()
+	}
+	header += Truncate(d.Rule, ruleW)
+	if selected {
+		header = st.ItemSelected.Width(w).Render(header)
+	}
+
+	lines := []string{header}
+	for _, ln := range wrapLines(d.Message, w-6) {
+		lines = append(lines, "    "+st.DetailValue.Render(ln))
+	}
+	if d.Suggestion != "" {
+		for _, ln := range wrapLines("hint: "+d.Suggestion, w-6) {
+			lines = append(lines, "    "+st.BadgeModified.Render(ln))
+		}
+	}
+	return lines
+}
+
+// wrapLines wraps s to width, also splitting long unbroken text such as appmask['...'] references.
+func wrapLines(s string, width int) []string {
+	return strings.Split(lipgloss.Wrap(s, max(10, width), ""), "\n")
 }

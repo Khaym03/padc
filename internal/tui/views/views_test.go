@@ -1,8 +1,11 @@
 package views
 
 import (
+	"regexp"
 	"strings"
 	"testing"
+
+	"charm.land/lipgloss/v2"
 
 	"github.com/Khaym03/padc/internal/clippack"
 	"github.com/Khaym03/padc/internal/kb"
@@ -176,5 +179,80 @@ func TestAllViewsRenderAndNavigate(t *testing.T) {
 	iov.SetFilter(IOFilterAll)
 	if it, ok := iov.SelectedItem(); !ok || it.Name != "OutOk" {
 		t.Fatalf("expected OutOk match under ALL filter, got %+v ok=%v", it, ok)
+	}
+}
+
+var ansiSeq = regexp.MustCompile("\x1b\\[[0-9;]*m")
+
+func stripANSI(s string) string { return ansiSeq.ReplaceAllString(s, "") }
+
+func TestCheckViewShowsFullHintsAtAnyWidth(t *testing.T) {
+	diag := func(rule, suggestion string) robin.Diagnostic {
+		return robin.Diagnostic{
+			Layer:      robin.LayerRefs,
+			Severity:   robin.SeverityError,
+			Line:       42,
+			Rule:       rule,
+			Message:    "control reference was not found in controlRepo.appmask for this flow",
+			Suggestion: suggestion,
+		}
+	}
+	long := "appmask['Window_SAP_Easy_Access_With_A_Very_Long_Unbroken_Name']['Button_Aceptar_Pedido'], appmask['Window SAP']['Button Cancelar'] END"
+	report := &service.CheckReport{Flows: []service.CheckFlowReport{{
+		FlowName: "Orders",
+		Units: []service.CheckUnitReport{{
+			Name:        "Main",
+			ErrorCount:  3,
+			Diagnostics: []robin.Diagnostic{diag("first", long+"1"), diag("second", long+"2"), diag("third", long+"3")},
+		}},
+	}}}
+	squash := func(s string) string { return strings.Join(strings.Fields(s), "") }
+
+	for _, density := range []string{"compact", "normal", "comfortable"} {
+		st := theme.Build("muted-slate", density)
+		for _, size := range [][2]int{{200, 40}, {100, 24}, {60, 12}, {40, 9}} {
+			w, h := size[0], size[1]
+			cv := NewCheckView()
+			cv.SetReport(report)
+
+			// Walk down with j, collecting every line the right pane ever shows.
+			seen := ""
+			rightW := max(20, w-max(26, (w*42)/100)-1)
+			for range 80 {
+				pane := cv.renderRight(rightW, h, true, st)
+				if got := lipgloss.Height(lipgloss.NewStyle().Width(rightW).Render(pane)); got > h {
+					t.Fatalf("%s %dx%d: pane height %d exceeds %d:\n%s", density, w, h, got, h, pane)
+				}
+				for ln := range strings.SplitSeq(stripANSI(pane), "\n") {
+					if !strings.HasSuffix(seen, squash(ln)) {
+						seen += squash(ln)
+					}
+				}
+				cv.Move(1, FocusRight)
+			}
+			if cv.diagCursor != 2 {
+				t.Fatalf("%s %dx%d: cursor = %d, want last diagnostic", density, w, h, cv.diagCursor)
+			}
+			for _, end := range []string{"END1", "END2", "END3"} {
+				if !strings.Contains(seen, end) {
+					t.Fatalf("%s %dx%d: hint ending in %s never fully visible:\n%s", density, w, h, end, seen)
+				}
+			}
+			for range 80 {
+				cv.renderRight(rightW, h, true, st)
+				cv.Move(-1, FocusRight)
+			}
+			if cv.diagCursor != 0 || cv.diagScroll != 0 {
+				t.Fatalf("%s %dx%d: expected to return to top, cursor=%d scroll=%d", density, w, h, cv.diagCursor, cv.diagScroll)
+			}
+		}
+	}
+
+	// On a common terminal the selected hint is complete without scrolling.
+	st := theme.Build("muted-slate", "normal")
+	cv := NewCheckView()
+	cv.SetReport(report)
+	if got := squash(stripANSI(cv.renderRight(57, 24, true, st))); !strings.Contains(got, squash("hint: "+long+"1")) {
+		t.Fatalf("hint is cut at width 57:\n%s", got)
 	}
 }
