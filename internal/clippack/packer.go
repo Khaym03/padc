@@ -108,21 +108,6 @@ func countLabel(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
-// HasBlockingErrors reports whether validation found any syntax error or unresolved control/image reference.
-// MissingConnections are reported separately because PAD may still reject cloud actions if omitted,
-// so callers can surface a clear error or allow -force.
-func (r PackResult) HasBlockingErrors(allowMissing bool) bool {
-	for _, iss := range r.LintIssues {
-		if iss.Severity == robin.SeverityError {
-			return true
-		}
-	}
-	if !allowMissing && (len(r.MissingControls) > 0 || len(r.MissingImages) > 0 || len(r.MissingConnections) > 0) {
-		return true
-	}
-	return false
-}
-
 // FlowAssets holds raw repository JSON files loaded from flows/<FlowName>/.pad/ (or a live workspace snapshot).
 type FlowAssets struct {
 	ControlRepoJSON      string

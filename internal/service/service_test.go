@@ -272,3 +272,39 @@ END FUNCTION
 		t.Fatalf("expected global alias persisted by RenameFlow, got: %+v err=%v", globalAliases, err)
 	}
 }
+
+func TestClipCopiesDespiteValidationIssues(t *testing.T) {
+	flowsDir := t.TempDir()
+	flowDir := filepath.Join(flowsDir, "Demo")
+	if err := os.MkdirAll(flowDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	for _, tc := range []struct {
+		name, code, want string
+	}{
+		{"syntax error", "IF x = 1 THEN\nSET y TO 2\n", "1 error"},
+		{"missing control", "UIAutomation.Click.Click Element: appmask['Other']['Missing']\n", "1 missing ref"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(flowDir, "Main.robin"), []byte(tc.code), 0o644); err != nil {
+				t.Fatalf("write Main: %v", err)
+			}
+			clip := &fakeClipboard{}
+			svc := New(Options{FlowsDir: flowsDir, WorkspaceDirs: []string{t.TempDir()}, Clipboard: clip})
+			rep, err := svc.Clip(ClipRequest{Flow: "Demo", Unit: "Main"})
+			if err != nil {
+				t.Fatalf("Clip() error = %v", err)
+			}
+			if !rep.Copied || len(rep.Units) != 1 {
+				t.Fatalf("expected one copied unit, got %+v", rep)
+			}
+			if got := rep.Units[0].Result.IssueSummary(); got != tc.want {
+				t.Fatalf("IssueSummary() = %q, want %q", got, tc.want)
+			}
+			firstLine, _, _ := strings.Cut(tc.code, "\n")
+			if !strings.Contains(clip.text, firstLine) {
+				t.Fatalf("clipboard missing unit code: %q", clip.text)
+			}
+		})
+	}
+}

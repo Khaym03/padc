@@ -71,7 +71,7 @@ func TestPackUnitBootstrapStubsUnresolvedUIAndAttachedOnError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PackUnit failed: %v", err)
 	}
-	if res.HasBlockingErrors(false) {
+	if res.IssueSummary() != "" {
 		t.Fatalf("expected 0 blocking errors in BootstrapStubs mode, got: lint=%+v missingCtrl=%+v", res.LintIssues, res.MissingControls)
 	}
 	if len(res.StubbedLines) != 1 || res.StubbedLines[0].Line != 2 {

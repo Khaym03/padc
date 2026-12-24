@@ -65,7 +65,7 @@ func TestPackUnitPrunesLosslesslyAndEmitsValidFooter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PackUnit failed: %v", err)
 	}
-	if res.HasBlockingErrors(false) {
+	if res.IssueSummary() != "" {
 		t.Fatalf("unexpected blocking errors: lint=%+v missingCtrl=%+v missingImg=%+v", res.LintIssues, res.MissingControls, res.MissingImages)
 	}
 	if res.ScreensIncluded != 1 || res.ControlsIncluded != 1 || res.ImagesIncluded != 1 {
@@ -118,7 +118,7 @@ func TestPackUnitCatchesMissingControlAndSuggestsClosest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PackUnit returned unexpected error: %v", err)
 	}
-	if !res.HasBlockingErrors(false) || len(res.MissingControls) != 1 {
+	if res.IssueSummary() == "" || len(res.MissingControls) != 1 {
 		t.Fatalf("expected 1 missing control error, got: %+v", res.MissingControls)
 	}
 	mc := res.MissingControls[0]
@@ -159,7 +159,7 @@ func TestPackUnitStripsSensitiveAndIncludesMatchingConnectionReferences(t *testi
 	if err != nil {
 		t.Fatalf("PackUnit failed: %v", err)
 	}
-	if res.HasBlockingErrors(false) {
+	if res.IssueSummary() != "" {
 		t.Fatalf("unexpected errors: %+v", res)
 	}
 	if strings.Contains(res.Payload, "@SENSITIVE:") {
@@ -182,7 +182,7 @@ func TestPackUnitStripsSensitiveAndIncludesMatchingConnectionReferences(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !resMissing.HasBlockingErrors(false) || len(resMissing.MissingConnections) != 1 {
+	if resMissing.IssueSummary() == "" || len(resMissing.MissingConnections) != 1 {
 		t.Fatalf("expected 1 MissingConnection error, got: %+v", resMissing.MissingConnections)
 	}
 }
@@ -211,7 +211,7 @@ func TestPackUnitAutoResolvesPlaceholderConnection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PackUnit failed: %v", err)
 	}
-	if res.HasBlockingErrors(false) {
+	if res.IssueSummary() != "" {
 		t.Fatalf("unexpected errors after auto-resolve: %+v", res)
 	}
 	if res.ConnectionsResolved != 1 || res.ConnectionsIncluded != 1 {

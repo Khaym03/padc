@@ -67,6 +67,7 @@ type ClipReport struct {
 }
 
 // Clip validates and packs one or more Robin units with # [ControlRepository] metadata.
+// Validation findings never block packing (they may be false positives); they are reported in each unit's Result.
 // When exactly one unit is selected and neither DryRun nor ToStdout is true, the payload is copied to the clipboard.
 func (s *Service) Clip(req ClipRequest) (ClipReport, error) {
 	if strings.TrimSpace(req.Flow) == "" {
@@ -145,13 +146,6 @@ func (s *Service) Clip(req ClipRequest) (ClipReport, error) {
 		res, err := clippack.PackUnit(string(raw), assets, packOpts)
 		if err != nil {
 			return ClipReport{}, err
-		}
-		if res.HasBlockingErrors(packOpts.AllowMissingRefs) {
-			return ClipReport{}, &ClipValidationError{
-				Flow:   flowName,
-				Unit:   u.Name,
-				Result: res,
-			}
 		}
 		packed = append(packed, ClippedUnit{
 			Name:    u.Name,
