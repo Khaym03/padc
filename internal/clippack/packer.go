@@ -38,7 +38,6 @@ type ClipboardMeta struct {
 type Options struct {
 	NoRepo                 bool // Emit empty ControlRepositorySymbols / ImageRepositorySymbol / ConnectionReferences
 	StripScreenshots       bool // Set ScreenShot to null inside pruned controls to reduce clipboard payload size
-	AllowMissingRefs       bool // Warn instead of failing when an appmask/imgrepo/connection ref is missing
 	AutoResolveConnections bool // Rewrite Connection: 'AUTO' (or unresolved placeholder GUIDs) when a unique ConnectorId match exists
 	BootstrapStubs         bool // Day-0 mode: comment out lines with unresolved appmask/imgrepo refs as `# TODO_CAPTURE_UI:` so the rest pastes cleanly
 }

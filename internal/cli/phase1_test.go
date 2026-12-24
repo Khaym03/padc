@@ -125,6 +125,19 @@ func TestPhase1EndToEndCLI(t *testing.T) {
 	if err := os.WriteFile(subPath, []byte("UIAutomation.Click.Click Element: appmask['Other']['Missing']\nSET ok TO True\n"), 0o644); err != nil {
 		t.Fatalf("write sub: %v", err)
 	}
+	// Without --bootstrap the unit is still copied; findings go to stderr as warnings.
+	code, out, errOut = runCLI("", "clip", "Invoices", "Sub")
+	if code != ExitOK || !strings.Contains(out, "Copied Invoices / Sub") || !strings.Contains(clip.text, "['Missing']") {
+		t.Fatalf("clip with missing ref failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+	if !strings.Contains(errOut, "1 missing ref") || !strings.Contains(errOut, "[control]") {
+		t.Fatalf("expected missing ref warning on stderr, got %q", errOut)
+	}
+	code, out, errOut = runCLI("", "clip", "Invoices", "Sub", "--force", "--json")
+	if code != ExitOK || !json.Valid([]byte(out)) || !strings.Contains(out, `"missing_controls"`) || errOut != "" {
+		t.Fatalf("clip --force --json failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+
 	code, out, errOut = runCLI("", "clip", "Invoices", "Sub", "--bootstrap", "--stdout")
 	if code != ExitOK || !strings.Contains(out, "# TODO_CAPTURE_UI") {
 		t.Fatalf("clip --bootstrap --stdout failed: code=%d out=%q err=%q", code, out, errOut)

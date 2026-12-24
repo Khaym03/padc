@@ -12,7 +12,7 @@ import (
 
 func newClipCmd(opts *Options) *cobra.Command {
 	var ov serviceOverrides
-	var noRepo, stripShots, force, bootstrap, allUnits, toStdout bool
+	var noRepo, stripShots, bootstrap, allUnits, toStdout bool
 	cmd := &cobra.Command{
 		Use:   "clip <flow> [subflow]",
 		Short: "Pack a flow unit with # [ControlRepository] and copy it to the clipboard",
@@ -32,28 +32,11 @@ func newClipCmd(opts *Options) *cobra.Command {
 				OutDir:           ov.outDir,
 				NoRepo:           noRepo,
 				StripScreenshots: stripShots,
-				Force:            force,
 				Bootstrap:        bootstrap,
 				All:              allUnits,
 				ToStdout:         toStdout,
 			})
 			if err != nil {
-				var valErr *service.ClipValidationError
-				if errors.As(err, &valErr) && !opts.JSON {
-					_, _ = fmt.Fprintf(opts.Err, "Validation failed for %s / %s:\n", valErr.Flow, valErr.Unit)
-					for _, iss := range valErr.Result.LintIssues {
-						_, _ = fmt.Fprintf(opts.Err, "  %s\n", iss.String())
-					}
-					for _, mc := range valErr.Result.MissingControls {
-						_, _ = fmt.Fprintf(opts.Err, "  [control] %s\n", mc.String())
-					}
-					for _, mi := range valErr.Result.MissingImages {
-						_, _ = fmt.Fprintf(opts.Err, "  [image] %s\n", mi.String())
-					}
-					for _, mconn := range valErr.Result.MissingConnections {
-						_, _ = fmt.Fprintf(opts.Err, "  [connection] %s\n", mconn.String())
-					}
-				}
 				return DomainError(err)
 			}
 
@@ -65,6 +48,10 @@ func newClipCmd(opts *Options) *cobra.Command {
 					}
 				}
 				return writeJSON(opts.Out, rep)
+			}
+
+			for _, u := range rep.Units {
+				writeClipIssues(opts.Err, rep.FlowName, u)
 			}
 
 			if rep.Checklist != nil {
@@ -109,11 +96,33 @@ func newClipCmd(opts *Options) *cobra.Command {
 	addSourceFlags(cmd, &ov)
 	cmd.Flags().BoolVar(&noRepo, "no-repo", false, "Emit empty ControlRepositorySymbols and ConnectionReferences")
 	cmd.Flags().BoolVar(&stripShots, "strip-screenshots", false, "Strip ScreenShot payloads from pruned controls")
-	cmd.Flags().BoolVar(&force, "force", false, "Allow packing despite missing appmask/imgrepo/connection refs")
+	cmd.Flags().Bool("force", false, "No-op kept for compatibility: validation issues no longer block packing")
 	cmd.Flags().BoolVar(&bootstrap, "bootstrap", false, "Day-0 mode: emit checklist and stub missing UI lines with # TODO_CAPTURE_UI")
 	cmd.Flags().BoolVar(&allUnits, "all", false, "Select all units instead of only locally modified units")
 	cmd.Flags().BoolVar(&toStdout, "stdout", false, "Write packed payload(s) to stdout instead of copying to clipboard")
 	return cmd
+}
+
+// writeClipIssues lists validation findings for a packed unit; they are warnings and never block the copy.
+func writeClipIssues(w io.Writer, flowName string, u service.ClippedUnit) {
+	r := u.Result
+	summary := r.IssueSummary()
+	if summary == "" {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "Warning: %s / %s has %s:\n", flowName, u.Name, summary)
+	for _, iss := range r.LintIssues {
+		_, _ = fmt.Fprintf(w, "  %s\n", iss.String())
+	}
+	for _, mc := range r.MissingControls {
+		_, _ = fmt.Fprintf(w, "  [control] %s\n", mc.String())
+	}
+	for _, mi := range r.MissingImages {
+		_, _ = fmt.Fprintf(w, "  [image] %s\n", mi.String())
+	}
+	for _, mconn := range r.MissingConnections {
+		_, _ = fmt.Fprintf(w, "  [connection] %s\n", mconn.String())
+	}
 }
 
 func newLearnCmd(opts *Options) *cobra.Command {

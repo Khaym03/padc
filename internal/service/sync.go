@@ -13,22 +13,6 @@ import (
 	"github.com/Khaym03/padc/internal/workspace"
 )
 
-// ClipValidationError is returned when packing fails syntax or missing-reference validation.
-type ClipValidationError struct {
-	Flow   string              `json:"flow"`
-	Unit   string              `json:"unit"`
-	Result clippack.PackResult `json:"result"`
-}
-
-func (e *ClipValidationError) Error() string {
-	return fmt.Sprintf("validation failed for %s / %s: %d lint issue(s), %d missing control(s), %d missing image(s), %d missing connection(s)",
-		e.Flow, e.Unit,
-		len(e.Result.LintIssues),
-		len(e.Result.MissingControls),
-		len(e.Result.MissingImages),
-		len(e.Result.MissingConnections))
-}
-
 // ClipRequest configures unit validation and clipboard packaging.
 type ClipRequest struct {
 	Flow             string
@@ -36,7 +20,6 @@ type ClipRequest struct {
 	OutDir           string
 	NoRepo           bool
 	StripScreenshots bool
-	Force            bool
 	Bootstrap        bool
 	All              bool
 	DryRun           bool
@@ -98,7 +81,6 @@ func (s *Service) Clip(req ClipRequest) (ClipReport, error) {
 	packOpts := clippack.Options{
 		NoRepo:                 req.NoRepo,
 		StripScreenshots:       req.StripScreenshots,
-		AllowMissingRefs:       req.Force,
 		AutoResolveConnections: true,
 		BootstrapStubs:         req.Bootstrap,
 	}
