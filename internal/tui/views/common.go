@@ -28,6 +28,7 @@ const (
 	FilterErrors
 	FilterModified
 	FilterConflicts
+	FilterPending
 )
 
 // Label returns a concise display label for f.
@@ -39,6 +40,8 @@ func (f FilterMode) Label() string {
 		return "MODIFIED"
 	case FilterConflicts:
 		return "CONFLICT"
+	case FilterPending:
+		return "PENDING"
 	default:
 		return "ALL"
 	}
@@ -53,6 +56,8 @@ func (f FilterMode) matches(s Step) bool {
 		return s.State == service.StateModified
 	case FilterConflicts:
 		return s.State == service.StateConflict
+	case FilterPending:
+		return s.Pending()
 	default:
 		return true
 	}

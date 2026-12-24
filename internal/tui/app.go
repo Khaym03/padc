@@ -554,6 +554,17 @@ func (a *App) dispatchAction(res keymap.Result) (tea.Model, tea.Cmd) {
 			a.flows.SetFilter(views.FilterAll)
 			a.setFlash(flashInfo, "filter: ALL")
 		}
+	case keymap.ActionTogglePending:
+		if a.tab != TabFlows {
+			return a, nil
+		}
+		if a.flows.Filter() == views.FilterPending {
+			a.flows.SetFilter(views.FilterAll)
+			a.setFlash(flashInfo, "filter: ALL")
+		} else {
+			a.flows.SetFilter(views.FilterPending)
+			a.setFlash(flashInfo, "filter: PENDING · p to show all")
+		}
 	case keymap.ActionToggleSidebar:
 		a.flows.ToggleSidebar()
 	case keymap.ActionActivate:

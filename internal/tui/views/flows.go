@@ -604,12 +604,15 @@ func (v *FlowsView) View(width, height int, focus FocusPane, st theme.Styles) st
 }
 
 func (v *FlowsView) renderSidebar(st theme.Styles) string {
-	var cAll, cMod, cErr, cCnf, cOut int
+	var cAll, cPend, cMod, cErr, cCnf, cOut int
 	for _, r := range v.allSteps {
 		if v.activeFlow != "" && r.FlowName != v.activeFlow {
 			continue
 		}
 		cAll++
+		if r.Pending() {
+			cPend++
+		}
 		switch r.State {
 		case service.StateModified:
 			cMod++
@@ -633,6 +636,7 @@ func (v *FlowsView) renderSidebar(st theme.Styles) string {
 		return fmt.Sprintf("%s%-9s %3d\n", prefix, label, count)
 	}
 	b.WriteString(line("fa ALL", cAll, v.filter == FilterAll))
+	b.WriteString(line("p  PEND", cPend, v.filter == FilterPending))
 	b.WriteString(line("fm MOD", cMod, v.filter == FilterModified))
 	b.WriteString(line("fe ERR", cErr, v.filter == FilterErrors))
 	b.WriteString(line("fc CNF", cCnf, v.filter == FilterConflicts))

@@ -427,3 +427,25 @@ func TestFlowsViewAdvanceWalksPendingSteps(t *testing.T) {
 		t.Fatalf("cursor moved to %s", cur.Name)
 	}
 }
+
+func TestFlowsViewPendingFilterHidesFinishedWork(t *testing.T) {
+	status, ioRep := testStepFlow(t)
+	status.Flows = append(status.Flows, service.FlowStatus{
+		FlowName: "Done",
+		Units:    []service.UnitStatus{{Name: "Main", RelPath: "Main.robin", State: service.StateSynced}},
+	})
+	fv := NewFlowsView()
+	fv.SetData(status, nil, ioRep)
+	fv.SetFilter(FilterPending)
+	if fv.RowCount() != 1 {
+		t.Fatalf("expected only the project with pending work, got %d", fv.RowCount())
+	}
+	fv.EnterFlow()
+	if got := stepNames(fv.filtered); !slices.Equal(got, []string{"InPath", "Load", "Main"}) {
+		t.Fatalf("pending steps = %v", got)
+	}
+	fv.SetFilter(FilterAll)
+	if fv.RowCount() != 5 {
+		t.Fatalf("expected all 5 steps, got %d", fv.RowCount())
+	}
+}

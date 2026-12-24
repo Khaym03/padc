@@ -66,6 +66,7 @@ const (
 	ActionFilterModified
 	ActionFilterConflicts
 	ActionFilterAll
+	ActionTogglePending
 	ActionToggleSidebar
 	ActionCancel
 	ActionQuit
@@ -290,6 +291,8 @@ func (e *Engine) Handle(key string) Result {
 		return res(ActionUpdateKB)
 	case "r":
 		return res(ActionRenameFlow)
+	case "p":
+		return res(ActionTogglePending)
 	case "enter":
 		return res(ActionActivate)
 	case "q", "ctrl+c":

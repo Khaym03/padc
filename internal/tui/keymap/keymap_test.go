@@ -59,6 +59,7 @@ func TestChordsAndViews(t *testing.T) {
 		{[]string{"f", "m"}, ActionFilterModified},
 		{[]string{"f", "c"}, ActionFilterConflicts},
 		{[]string{"f", "a"}, ActionFilterAll},
+		{[]string{"p"}, ActionTogglePending},
 		{[]string{"f", "f"}, ActionToggleSidebar},
 		{[]string{":"}, ActionOpenPalette},
 		{[]string{"ctrl+p"}, ActionOpenPalette},
