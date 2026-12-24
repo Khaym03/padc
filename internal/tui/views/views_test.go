@@ -131,58 +131,6 @@ func TestAllViewsRenderAndNavigate(t *testing.T) {
 	if got := conv.View(120, 30, FocusLeft, st); !strings.Contains(got, "Mail") || !strings.Contains(got, "v3.5.1") {
 		t.Fatalf("unexpected ConnectionsView render:\n%s", got)
 	}
-
-	ioRep := &service.FlowIOReport{
-		Flows: []service.FlowIOContract{
-			{
-				FlowName:    "Orders",
-				HasManifest: true,
-				Inputs: []service.IOVariable{
-					{Name: "InConfig", ExternalName: "InConfig", Direction: "Input", DataType: "Text", Optional: true, DefaultValue: "cfg.json", Description: "Config path", State: service.StateNew, Source: "flow.io.json"},
-				},
-				Outputs: []service.IOVariable{
-					{Name: "OutOk", ExternalName: "OutOk", Direction: "Output", DataType: "Boolean", Optional: false, Description: "Success flag", State: service.StateSynced, Source: "merged"},
-				},
-				Subflows: []service.IOSubflow{
-					{Name: "SF_Load", File: "subflows/SF_Load.robin", Description: "Load config", InputParams: []string{"ConfigPath"}, OutputParams: []string{"Cfg", "Err"}, State: service.StateSynced, Source: "merged"},
-				},
-			},
-		},
-	}
-	iov := NewIOView()
-	iov.SetData(ioRep, "Orders")
-	renderedIO := iov.View(120, 30, FocusLeft, st)
-	for _, want := range []string{"INPUTS (1)", "InConfig", "OPT", "Default Value:", "cfg.json", "OUTPUTS (1)", "OutOk", "SUBFLOWS (1)", "SF_Load", "1in 2out"} {
-		if !strings.Contains(renderedIO, want) {
-			t.Fatalf("expected %q in IOView render:\n%s", want, renderedIO)
-		}
-	}
-	if lbl := iov.CycleFilter(); lbl != "INPUTS" {
-		t.Fatalf("expected INPUTS filter, got %q", lbl)
-	}
-	iov.Move(1, FocusRight)
-	if f, ok := iov.SelectedField(); !ok || f.Label != "External Name" {
-		t.Fatalf("expected field cursor on External Name, got %+v ok=%v", f, ok)
-	}
-	iov.SetFilter(IOFilterSubflows)
-	if sf, ok := iov.SelectedItem(); !ok || sf.Name != "SF_Load" {
-		t.Fatalf("expected SF_Load under SUBFLOWS filter, got %+v ok=%v", sf, ok)
-	}
-	if nf, ok := iov.AdvanceField(); !ok || nf.Label != "Input" || nf.Value != "ConfigPath" {
-		t.Fatalf("expected AdvanceField -> Input ConfigPath, got %+v ok=%v", nf, ok)
-	}
-	if nf, ok := iov.AdvanceField(); !ok || nf.Label != "Output" || nf.Value != "Cfg" {
-		t.Fatalf("expected AdvanceField -> Output Cfg, got %+v ok=%v", nf, ok)
-	}
-	iov.SetFilter(IOFilterInputs)
-	iov.SetSearch("OutOk")
-	if _, ok := iov.SelectedItem(); ok {
-		t.Fatal("expected no match for OutOk while filtered to INPUTS")
-	}
-	iov.SetFilter(IOFilterAll)
-	if it, ok := iov.SelectedItem(); !ok || it.Name != "OutOk" {
-		t.Fatalf("expected OutOk match under ALL filter, got %+v ok=%v", it, ok)
-	}
 }
 
 var ansiSeq = regexp.MustCompile("\x1b\\[[0-9;]*m")

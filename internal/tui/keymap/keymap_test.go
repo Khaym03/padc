@@ -45,9 +45,8 @@ func TestChordsAndViews(t *testing.T) {
 	}{
 		{[]string{"1"}, ActionViewFlows},
 		{[]string{"2"}, ActionViewCheck},
-		{[]string{"3"}, ActionViewIO},
-		{[]string{"4"}, ActionViewKB},
-		{[]string{"5"}, ActionViewConnections},
+		{[]string{"3"}, ActionViewKB},
+		{[]string{"4"}, ActionViewConnections},
 		{[]string{"g", "g"}, ActionGoTop},
 		{[]string{"G"}, ActionGoBottom},
 		{[]string{"y", "y"}, ActionYankClip},

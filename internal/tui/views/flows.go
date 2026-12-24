@@ -40,12 +40,7 @@ type FlowRow struct {
 	Diagnostics  []robin.Diagnostic
 }
 
-// Key uniquely identifies a FlowRow for visual multi-selection.
-func (r FlowRow) Key() string {
-	return r.FlowName + "/" + r.RelPath
-}
-
-// FlowsView implements [1] Flows with two levels:
+// FlowsView implements [1] Flow with two levels:
 //  1. Project/Flow selector (activeFlow == "")
 //  2. Ordered steps to apply in PAD for the selected project (activeFlow != "").
 type FlowsView struct {
@@ -586,7 +581,7 @@ func (v *FlowsView) loadPreview() {
 	}
 }
 
-// View renders the Flows split-pane view.
+// View renders the Flow split-pane view.
 func (v *FlowsView) View(width, height int, focus FocusPane, st theme.Styles) string {
 	sidebar := v.renderSidebar(st)
 	leftW := max(26, (width*42)/100)

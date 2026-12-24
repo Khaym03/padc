@@ -64,15 +64,14 @@ func TestAppNavigationChordsOverlaysAndConfigHotReload(t *testing.T) {
 		t.Fatalf("unexpected initial View(): alt=%v content=%q", v.AltScreen, v.Content)
 	}
 
-	// Switch tabs 1..5.
+	// Switch tabs 1..4.
 	for _, tc := range []struct {
 		k   string
 		tab Tab
 	}{
 		{"2", TabCheck},
-		{"3", TabIO},
-		{"4", TabKB},
-		{"5", TabConnections},
+		{"3", TabKB},
+		{"4", TabConnections},
 		{"1", TabFlows},
 	} {
 		app.Update(key(tc.k))
@@ -164,7 +163,7 @@ func TestAppNavigationChordsOverlaysAndConfigHotReload(t *testing.T) {
 		t.Fatalf("expected renamed flow dir Pedidos on disk: %v", err)
 	}
 
-	// Verify flow.io.json loads into Tab 3 (I/O) and responds to filtering.
+	// Verify flow.io.json variables and planned subflows appear as steps next to the code.
 	ioJSON := `{"inputs":[{"name":"InDemo","data_type":"Text","optional":true,"default_value":"abc","description":"Demo input"}],"outputs":[{"name":"OutDemo","data_type":"Number","optional":false,"description":"Demo output"}],"subflows":[{"name":"SF_Demo","description":"Demo subflow"}]}`
 	if err := os.WriteFile(filepath.Join(flowsDir, "Pedidos", service.FlowIOFileName), []byte(ioJSON), 0o644); err != nil {
 		t.Fatalf("write flow.io.json: %v", err)
@@ -175,18 +174,15 @@ func TestAppNavigationChordsOverlaysAndConfigHotReload(t *testing.T) {
 	}
 	stRep, _ = svc.Status(service.StatusRequest{OutDir: flowsDir})
 	app.Update(refreshDoneMsg{status: &stRep, ioReport: &ioRep})
-	app.Update(key("3"))
-	if app.tab != TabIO {
-		t.Fatalf("expected TabIO on key 3, got %v", app.tab)
+	app.Update(key("1"))
+	if app.flows.InFlowList() {
+		app.Update(key("enter"))
 	}
-	renderedIO := app.View().Content
-	if !strings.Contains(renderedIO, "InDemo") || !strings.Contains(renderedIO, "SF_Demo") {
-		t.Fatalf("expected InDemo and SF_Demo in TabIO view:\n%s", renderedIO)
-	}
-	app.Update(key("f"))
-	app.Update(key("m"))
-	if !strings.Contains(app.View().Content, "[INPUTS]") {
-		t.Fatalf("expected [INPUTS] filter after fm in TabIO:\n%s", app.View().Content)
+	rendered := app.View().Content
+	for _, want := range []string{"InDemo", "OutDemo", "SF_Demo", "Main"} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("expected %s in the Flow tab:\n%s", want, rendered)
+		}
 	}
 }
 

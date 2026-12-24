@@ -1,5 +1,5 @@
 // Package views implements padc's 4 split-pane TUI views:
-// Flows & Sync, Check, Action KB, and Connections & KB.
+// Flow, Check, Action KB, and Connections & KB.
 package views
 
 import (
@@ -20,7 +20,7 @@ const (
 	FocusRight
 )
 
-// FilterMode selects the active list filter in Flows & Sync.
+// FilterMode selects the active list filter in the Flow tab.
 type FilterMode int
 
 const (
@@ -133,22 +133,6 @@ func SplitPane(sidebar, left, right string, showSidebar bool, width, height int,
 		lipgloss.NewStyle().Width(rightW).Height(height).MaxHeight(height).Render(right),
 	)
 	return lipgloss.JoinHorizontal(lipgloss.Top, parts...)
-}
-
-// BadgeForState renders a compact colored badge for a unit sync state.
-func BadgeForState(state service.UnitState, st theme.Styles) string {
-	switch state {
-	case service.StateModified:
-		return st.BadgeModified.Render("MOD")
-	case service.StateConflict:
-		return st.BadgeConflict.Render("CNF")
-	case service.StateOutdated:
-		return st.BadgeOutdated.Render("OUT")
-	case service.StateNew:
-		return st.BadgeNew.Render("NEW")
-	default:
-		return st.BadgeSynced.Render("SYN")
-	}
 }
 
 // stateLabel returns the icon, plain-word label, and style describing a sync state.
