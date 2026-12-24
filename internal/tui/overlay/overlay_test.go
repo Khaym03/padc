@@ -1,10 +1,13 @@
 package overlay
 
 import (
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/Khaym03/padc/internal/tui/theme"
 )
@@ -86,5 +89,52 @@ func TestInputOverlay(t *testing.T) {
 	val, submitted, closed := in.Update(keyPress("", tea.KeyEnter))
 	if !submitted || !closed || val != "D365" {
 		t.Fatalf("expected submit D365, got val=%q submitted=%v closed=%v", val, submitted, closed)
+	}
+}
+
+func TestHelpFitsShowsEveryKeyAndKeepsItsBackground(t *testing.T) {
+	ansiSeq := regexp.MustCompile("\x1b\\[[0-9;]*m")
+	st := theme.Build("muted-slate", "normal")
+	for _, size := range [][2]int{{160, 40}, {100, 27}, {92, 15}, {60, 20}, {40, 9}} {
+		w, h := size[0], size[1]
+		var help Help
+		seen := ""
+		for range 60 {
+			out := help.View(w, h, st)
+			if gw, gh := lipgloss.Width(out), lipgloss.Height(out); gw > w || gh > h {
+				t.Fatalf("%dx%d: help is %dx%d", w, h, gw, gh)
+			}
+			for ln := range strings.SplitSeq(out, "\n") {
+				start, end := strings.Index(ln, "│"), strings.LastIndex(ln, "│")
+				if start < 0 {
+					continue
+				}
+				// Text right after a reset has lost the background.
+				if m := regexp.MustCompile("\x1b\\[0?m[^\x1b]").FindString(ln[start:end]); m != "" {
+					t.Fatalf("%dx%d: background broken in %q", w, h, ln)
+				}
+			}
+			seen += ansiSeq.ReplaceAllString(out, "")
+			help.Update(tea.KeyPressMsg{Text: "j", Code: 'j'})
+		}
+		for _, sections := range [][]helpSection{helpLeft, helpRight} {
+			for _, sec := range sections {
+				for _, r := range sec.rows {
+					// Descriptions may only be cut on terminals too narrow for one column.
+					if want := fmt.Sprintf("%-*s%s", helpKeyW, r[0], r[1]); w >= helpColW+2 && !strings.Contains(seen, want) {
+						t.Fatalf("%dx%d: %q never fully visible", w, h, want)
+					}
+				}
+			}
+		}
+	}
+	for _, sections := range [][]helpSection{helpLeft, helpRight} {
+		for _, sec := range sections {
+			for _, r := range sec.rows {
+				if len(r[0]) > helpKeyW-2 || 4+helpKeyW+len(r[1]) >= helpColW {
+					t.Errorf("help row %q / %q is too long for its column", r[0], r[1])
+				}
+			}
+		}
 	}
 }

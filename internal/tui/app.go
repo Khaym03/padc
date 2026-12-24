@@ -505,6 +505,7 @@ func (a *App) dispatchAction(res keymap.Result) (tea.Model, tea.Cmd) {
 		a.palette.Reset()
 		a.overlay = overlayPalette
 	case keymap.ActionOpenHelp:
+		a.help.Reset()
 		a.overlay = overlayHelp
 	case keymap.ActionOpenThemePicker:
 		a.picker = overlay.NewThemePicker(a.cfg.Theme)
@@ -654,6 +655,7 @@ func (a *App) dispatchCommandID(id string) (tea.Model, tea.Cmd) {
 		a.persistConfig()
 		a.setFlash(flashInfo, "density: "+a.cfg.Density)
 	case "help":
+		a.help.Reset()
 		a.overlay = overlayHelp
 	case "kb_update_confirm":
 		svc := a.svc
