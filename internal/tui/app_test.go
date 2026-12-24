@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -232,5 +234,88 @@ func TestYankClipsUnitWithErrorsAndWarns(t *testing.T) {
 	}
 	if app.flashKind != flashWarning || app.flashText != "clipped Demo / Main · ⚠ 1 error" {
 		t.Fatalf("unexpected flash: kind=%v text=%q", app.flashKind, app.flashText)
+	}
+}
+
+// Walks a new flow the way a user would: Enter until done, save in PAD, then e to confirm.
+func TestEnterCopiesEveryStepAndExportConfirms(t *testing.T) {
+	root := t.TempDir()
+	wsDir := filepath.Join(root, "ws")
+	flowsDir := filepath.Join(root, "flows")
+	flowID := "11111111-2222-3333-4444-555555555555"
+	savePAD := func(script string) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{
+			"FlowId": flowID, "FlowName": "Demo",
+			"SerializedProject": map[string]any{"Script": script},
+		})
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		dir := filepath.Join(wsDir, flowID, "h1")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "pData"), []byte(base64.StdEncoding.EncodeToString(raw)), 0o644); err != nil {
+			t.Fatalf("write pData: %v", err)
+		}
+	}
+	savePAD("SET A TO 1\n")
+
+	clip := &fakeClipboard{}
+	svc := service.New(service.Options{
+		FlowsDir:      flowsDir,
+		WorkspaceDirs: []string{wsDir},
+		KBCacheDir:    filepath.Join(root, "kb"),
+		Clipboard:     clip,
+	})
+	if _, err := svc.Export(service.ExportRequest{}); err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	demo := filepath.Join(flowsDir, "Demo")
+	for rel, body := range map[string]string{
+		"Main.robin":            "CALL Worker\n",
+		"subflows/Worker.robin": "SET B TO 2\n",
+		service.FlowIOFileName:  `{"inputs":[{"name":"InPath","data_type":"Text","description":"Path"}]}`,
+	} {
+		path := filepath.Join(demo, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+
+	cfg := config.Default()
+	cfg.FlowsDir = flowsDir
+	app := NewApp(svc, cfg, "")
+	app.Update(app.refreshAllCmd("")())
+
+	press := func(k string) {
+		t.Helper()
+		_, cmd := app.Update(key(k))
+		if cmd == nil {
+			t.Fatalf("%s returned no command", k)
+		}
+		_, follow := app.Update(cmd())
+		if follow != nil {
+			app.Update(follow())
+		}
+	}
+	for _, want := range []string{"InPath", "InPath", "Path", "Worker", "SET B TO 2", "CALL Worker"} {
+		press("enter")
+		if !strings.HasPrefix(clip.text, want) {
+			t.Fatalf("clipboard = %q, want prefix %q", clip.text, want)
+		}
+	}
+	if !strings.Contains(app.flashText, "all copied") {
+		t.Fatalf("expected completion hint, got %q", app.flashText)
+	}
+
+	savePAD("@INPUT InPath : { 'Description': 'Path', 'FriendlyName': 'InPath', 'Type': 'String', 'IsOptional': False }\nCALL Worker\n\nFUNCTION Worker GLOBAL\n    SET B TO 2\nEND FUNCTION\n")
+	press("e")
+	if got := app.View().Content; !strings.Contains(got, "Demo · up to date") {
+		t.Fatalf("expected every step confirmed after export:\n%s", got)
 	}
 }

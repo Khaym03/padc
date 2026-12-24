@@ -79,6 +79,15 @@ type actionResultMsg struct {
 	newActiveFlow string
 }
 
+// stepCopiedMsg reports a value copied from the Flows tab so the cursor can move on.
+type stepCopiedMsg struct {
+	step    views.Step
+	field   int
+	advance bool
+	kind    flashKind
+	text    string
+}
+
 // App is the root Bubble Tea v2 model for padc.
 type App struct {
 	svc     *service.Service
@@ -311,6 +320,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, nil
 
+	case stepCopiedMsg:
+		text := m.text
+		if m.advance {
+			if hint := a.flows.Advance(m.step, m.field); hint != "" {
+				text += " · " + hint
+			}
+		} else {
+			a.flows.MarkCopied(m.step)
+		}
+		a.setFlash(m.kind, text)
+		return a, nil
+
 	case tea.KeyPressMsg:
 		return a.handleKey(m)
 	}
@@ -539,6 +560,8 @@ func (a *App) dispatchAction(res keymap.Result) (tea.Model, tea.Cmd) {
 		if a.tab == TabFlows && a.flows.InFlowList() {
 			a.flows.EnterFlow()
 			a.ioView.SetActiveFlow(a.flows.SelectedFlowName())
+		} else if a.tab == TabFlows {
+			return a, a.copyFieldCmd()
 		} else if a.tab == TabIO {
 			return a, a.yankIOCmd("auto", a.focus == views.FocusRight)
 		} else if a.tab == TabKB && a.focus == views.FocusRight {
@@ -555,19 +578,25 @@ func (a *App) dispatchAction(res keymap.Result) (tea.Model, tea.Cmd) {
 		if a.tab == TabIO {
 			return a, a.yankIOCmd("description", false)
 		}
+		if s, ok := a.flows.SelectedStep(); ok && a.tab == TabFlows {
+			return a, a.copyTextCmd(s.Name, "description", s.Description)
+		}
 	case keymap.ActionYankDefaultValue:
 		if a.tab == TabIO {
 			return a, a.yankIOCmd("default", false)
 		}
+		if s, ok := a.flows.SelectedStep(); ok && a.tab == TabFlows {
+			return a, a.copyTextCmd(s.Name, "default value", s.Default)
+		}
 	case keymap.ActionYankBootstrap:
 		return a, a.yankCmd(true)
 	case keymap.ActionYankNextModified:
-		row, ok := a.flows.NextModified()
+		s, ok := a.flows.NextPendingUnit()
 		if !ok {
-			a.setFlash(flashInfo, "no MODIFIED units pending")
+			a.setFlash(flashInfo, "no new or modified units pending")
 			return a, nil
 		}
-		return a, a.clipUnitCmd(row, false)
+		return a, a.clipStepCmd(s, 0, false)
 	case keymap.ActionLearnClip:
 		return a, a.learnCmd()
 	case keymap.ActionExportSelected:
@@ -759,11 +788,69 @@ func (a *App) yankCmd(bootstrap bool) tea.Cmd {
 			return actionResultMsg{kind: flashSuccess, text: "copied example for " + act.ActionID}
 		}
 	}
-	row, ok := a.flows.Selected()
-	if !ok {
+	s, ok := a.flows.SelectedStep()
+	switch {
+	case !ok:
+		return nil
+	case s.HasCode && bootstrap:
+		return a.clipUnitCmd(s.Unit, true)
+	case s.HasCode:
+		return a.clipStepCmd(s, 0, false)
+	case s.Kind == views.StepVariable && !bootstrap && a.tab == TabFlows:
+		return a.copyTextCmd(s.Name, "name", s.Name)
+	}
+	a.setFlash(flashInfo, s.Name+" has no code to copy")
+	return nil
+}
+
+// copyFieldCmd copies the highlighted field and then moves on to whatever comes next.
+func (a *App) copyFieldCmd() tea.Cmd {
+	s, ok := a.flows.SelectedStep()
+	f, i, fok := a.flows.SelectedField()
+	if !ok || !fok {
 		return nil
 	}
-	return a.clipUnitCmd(row, bootstrap)
+	if f.Code {
+		if s.State == service.StateOutdated {
+			a.setFlash(flashInfo, "PAD has a newer version · press e to export it (yy copies anyway)")
+			return nil
+		}
+		return a.clipStepCmd(s, i, true)
+	}
+	svc := a.svc
+	return func() tea.Msg {
+		if err := svc.CopyText(f.Value); err != nil {
+			return actionResultMsg{kind: flashError, text: "copy failed: " + err.Error()}
+		}
+		text := fmt.Sprintf("copied %s of %s", strings.ToLower(f.Label), s.Name)
+		return stepCopiedMsg{step: s, field: i, advance: true, kind: flashSuccess, text: text}
+	}
+}
+
+func (a *App) copyTextCmd(name, label, text string) tea.Cmd {
+	if strings.TrimSpace(text) == "" {
+		a.setFlash(flashInfo, fmt.Sprintf("no %s for %s", label, name))
+		return nil
+	}
+	svc := a.svc
+	return func() tea.Msg {
+		if err := svc.CopyText(text); err != nil {
+			return actionResultMsg{kind: flashError, text: "copy failed: " + err.Error()}
+		}
+		return actionResultMsg{kind: flashSuccess, text: fmt.Sprintf("copied %s of %s", label, name)}
+	}
+}
+
+// clipStepCmd clips the step's Robin unit and records it as copied, optionally moving on.
+func (a *App) clipStepCmd(s views.Step, field int, advance bool) tea.Cmd {
+	clip := a.clipUnitCmd(s.Unit, false)
+	return func() tea.Msg {
+		msg := clip()
+		if res, ok := msg.(actionResultMsg); ok && res.kind != flashError {
+			return stepCopiedMsg{step: s, field: field, advance: advance, kind: res.kind, text: res.text}
+		}
+		return msg
+	}
 }
 
 func (a *App) clipUnitCmd(row views.FlowRow, bootstrap bool) tea.Cmd {

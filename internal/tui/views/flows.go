@@ -63,6 +63,7 @@ type FlowsView struct {
 	codeScroll    int
 	codeOverflow  int // Code lines hidden below the pane, as of the last render.
 	selected      map[string]bool
+	copied        map[string]string // Step key -> stamp of the content copied in this session.
 	showSidebar   bool
 	previewStamp  string
 	previewLines  []string
@@ -72,6 +73,7 @@ type FlowsView struct {
 func NewFlowsView() *FlowsView {
 	return &FlowsView{
 		selected: make(map[string]bool),
+		copied:   make(map[string]string),
 	}
 }
 
@@ -439,10 +441,57 @@ func (v *FlowsView) Selected() (FlowRow, bool) {
 	return s.Unit, ok && s.HasCode
 }
 
-// NextModified locates the next MODIFIED unit (preferring the active flow, or switching to its flow).
-func (v *FlowsView) NextModified() (FlowRow, bool) {
-	s, ok := v.nextStep(func(s Step) bool { return s.HasCode && s.State == service.StateModified }, false)
-	return s.Unit, ok
+// SelectedField returns the highlighted field of the selected step and its index.
+func (v *FlowsView) SelectedField() (StepField, int, bool) {
+	s, ok := v.SelectedStep()
+	if !ok || len(s.Fields) == 0 {
+		return StepField{}, 0, false
+	}
+	v.fieldCursor = ClampCursor(v.fieldCursor, len(s.Fields))
+	return s.Fields[v.fieldCursor], v.fieldCursor, true
+}
+
+// MarkCopied remembers that everything in s was copied. Copying does not prove it was pasted,
+// so the step stays pending until PAD reports it, and the mark is dropped if the content changes.
+func (v *FlowsView) MarkCopied(s Step) {
+	v.copied[s.Key()] = s.stamp
+}
+
+func (v *FlowsView) isCopied(s Step) bool {
+	stamp, ok := v.copied[s.Key()]
+	return ok && s.Pending() && stamp == s.stamp
+}
+
+// Advance moves on after field of s was copied: to its next field, or to the next pending step
+// once s is complete. It returns a short hint describing what comes next.
+func (v *FlowsView) Advance(s Step, field int) string {
+	next := s.nextField(field)
+	done := next == field
+	if done {
+		v.MarkCopied(s)
+	}
+	cur, ok := v.SelectedStep()
+	if !ok || cur.Key() != s.Key() || v.fieldCursor != field {
+		return "" // The user already moved elsewhere.
+	}
+	if !done {
+		v.fieldCursor = next
+		return "next: " + s.Fields[next].Label
+	}
+	if !s.Pending() {
+		return ""
+	}
+	if n, ok := v.nextStep(func(c Step) bool { return c.Pending() && !v.isCopied(c) }, true); ok {
+		return "next: " + n.Name
+	}
+	return "all copied: save in PAD, then press e"
+}
+
+// NextPendingUnit locates the next new or modified unit (preferring the active flow, or switching to its flow).
+func (v *FlowsView) NextPendingUnit() (Step, bool) {
+	return v.nextStep(func(s Step) bool {
+		return s.HasCode && (s.State == service.StateNew || s.State == service.StateModified)
+	}, false)
 }
 
 // nextStep selects the next step matching want, wrapping around and optionally staying in the active flow.
@@ -597,15 +646,22 @@ func (v *FlowsView) renderLeft(w, h int, focused bool, st theme.Styles) string {
 	}
 
 	var b strings.Builder
-	pending := 0
+	pending, copied := 0, 0
 	for _, s := range v.allSteps {
-		if s.FlowName == v.activeFlow && s.Pending() {
+		if s.FlowName != v.activeFlow || !s.Pending() {
+			continue
+		}
+		if v.isCopied(s) {
+			copied++
+		} else {
 			pending++
 		}
 	}
 	suffix := " · up to date"
 	if pending > 0 {
 		suffix = fmt.Sprintf(" · %d pending", pending)
+	} else if copied > 0 {
+		suffix = fmt.Sprintf(" · %d to confirm (e)", copied)
 	}
 	if v.filter != FilterAll {
 		suffix += " [" + v.filter.Label() + "]"
@@ -657,6 +713,9 @@ func (v *FlowsView) renderStepRow(s Step, current bool, w int, st theme.Styles) 
 		tag = st.BadgeWarning.Render(fmt.Sprintf("%-3s", fmt.Sprintf("%dW", s.Unit.WarningCount)))
 	}
 	icon, label, style := stateLabel(s.State, st)
+	if v.isCopied(s) {
+		icon, label, style = "○", "copied", st.Muted
+	}
 	nameW := max(6, w-st.Item.GetHorizontalPadding()-16)
 	text := fmt.Sprintf("%s%s %-*s %s %s", mark, style.Render(icon), nameW, Truncate(s.Name, nameW), style.Render(fmt.Sprintf("%-8s", label)), tag)
 	switch {
@@ -732,8 +791,12 @@ func (v *FlowsView) renderRight(w, h int, focused bool, st theme.Styles) string 
 	} else {
 		top = append(top, st.DetailHeading.Render("  "+heading))
 	}
+	steps := stepGuide(s)
+	if v.isCopied(s) {
+		steps = []string{"Copied. After pasting, save the flow in PAD and press e to confirm."}
+	}
 	var guide []string
-	for _, ln := range stepGuide(s) {
+	for _, ln := range steps {
 		for _, wl := range wrapLines(ln, w-4) {
 			guide = append(guide, "  "+st.DetailValue.Render(wl))
 		}
@@ -769,7 +832,7 @@ func (v *FlowsView) renderFields(s Step, w int, st theme.Styles) ([]string, int)
 	for i, f := range s.Fields {
 		value, valueStyle := f.Value, st.DetailValue
 		if f.Code {
-			value = fmt.Sprintf("%d lines", len(v.previewLines))
+			value = fmt.Sprintf("%d line(s)", len(v.previewLines))
 			if s.Unit.ErrorCount > 0 || s.Unit.WarningCount > 0 {
 				value += fmt.Sprintf(" · %dE %dW (see Check)", s.Unit.ErrorCount, s.Unit.WarningCount)
 			}

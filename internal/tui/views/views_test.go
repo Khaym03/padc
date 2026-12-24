@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -73,8 +74,8 @@ func TestAllViewsRenderAndNavigate(t *testing.T) {
 	if !fv.EnterFlow() || fv.InFlowList() {
 		t.Fatal("expected EnterFlow() to drill back into Orders")
 	}
-	if mod, ok := fv.NextModified(); !ok || mod.UnitName != "Worker" {
-		t.Fatalf("expected NextModified -> Worker, got %+v ok=%v", mod, ok)
+	if mod, ok := fv.NextPendingUnit(); !ok || mod.Name != "Worker" {
+		t.Fatalf("expected NextPendingUnit -> Worker, got %+v ok=%v", mod, ok)
 	}
 	fv.SetFilter(FilterErrors)
 	if fv.RowCount() != 1 {
@@ -377,5 +378,52 @@ func TestFlowsViewScrollsCodeAndFitsAnySize(t *testing.T) {
 				t.Fatalf("%s %dx%d: expected to return to top, field=%d scroll=%d", density, w, h, fv.fieldCursor, fv.codeScroll)
 			}
 		}
+	}
+}
+
+func TestFlowsViewAdvanceWalksPendingSteps(t *testing.T) {
+	status, ioRep := testStepFlow(t)
+	fv := NewFlowsView()
+	fv.SetData(status, nil, ioRep)
+
+	var visited []string
+	hint := ""
+	for range 20 {
+		s, _ := fv.SelectedStep()
+		f, i, _ := fv.SelectedField()
+		visited = append(visited, s.Name+"/"+f.Label)
+		if hint = fv.Advance(s, i); strings.HasPrefix(hint, "all copied") {
+			break
+		}
+	}
+	want := []string{
+		"InPath/Name", "InPath/External Name", "InPath/Default Value", "InPath/Description",
+		"Load/Name", "Load/Input", "Load/Code",
+		"Main/Code",
+	}
+	if !slices.Equal(visited, want) {
+		t.Fatalf("visited %v, want %v", visited, want)
+	}
+	st := theme.Build("muted-slate", "normal")
+	if got := stripANSI(fv.View(100, 24, FocusLeft, st)); !strings.Contains(got, "3 to confirm (e)") {
+		t.Fatalf("expected copied steps awaiting confirmation:\n%s", got)
+	}
+
+	// Editing the code after copying makes the step pending again.
+	main := filepath.Join(status.Flows[0].Dir, "Main.robin")
+	if err := os.WriteFile(main, []byte("CALL Load\nCALL Close\n"), 0o644); err != nil {
+		t.Fatalf("edit Main: %v", err)
+	}
+	fv.SetData(status, nil, ioRep)
+	if got := stripANSI(fv.View(100, 24, FocusLeft, st)); !strings.Contains(got, "1 pending") || !strings.Contains(got, "CALL Close") {
+		t.Fatalf("expected edited Main to be pending with a fresh preview:\n%s", got)
+	}
+
+	// A late copy result must not move the cursor once the user went elsewhere.
+	s, _ := fv.SelectedStep()
+	fv.GoTop(0)
+	fv.Advance(s, 0)
+	if cur, _ := fv.SelectedStep(); cur.Name != "InDone" {
+		t.Fatalf("cursor moved to %s", cur.Name)
 	}
 }
