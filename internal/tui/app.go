@@ -52,6 +52,7 @@ type flashKind int
 const (
 	flashInfo flashKind = iota
 	flashSuccess
+	flashWarning
 	flashError
 )
 
@@ -776,7 +777,13 @@ func (a *App) clipUnitCmd(row views.FlowRow, bootstrap bool) tea.Cmd {
 		if bootstrap {
 			label = "bootstrapped"
 		}
-		return actionResultMsg{kind: flashSuccess, text: fmt.Sprintf("%s %s / %s", label, rep.FlowName, row.UnitName)}
+		text := fmt.Sprintf("%s %s / %s", label, rep.FlowName, row.UnitName)
+		if len(rep.Units) == 1 {
+			if issues := rep.Units[0].Result.IssueSummary(); issues != "" {
+				return actionResultMsg{kind: flashWarning, text: text + " · ⚠ " + issues}
+			}
+		}
+		return actionResultMsg{kind: flashSuccess, text: text}
 	}
 }
 
@@ -982,6 +989,8 @@ func (a *App) renderFooter(st theme.Styles) string {
 		switch a.flashKind {
 		case flashSuccess:
 			line1 = st.FlashSuccess.Render(a.flashText)
+		case flashWarning:
+			line1 = st.BadgeWarning.Render(a.flashText)
 		case flashError:
 			line1 = st.FlashError.Render(a.flashText)
 		default:

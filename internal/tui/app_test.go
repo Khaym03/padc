@@ -187,3 +187,50 @@ func TestAppNavigationChordsOverlaysAndConfigHotReload(t *testing.T) {
 		t.Fatalf("expected [INPUTS] filter after fm in TabIO:\n%s", app.View().Content)
 	}
 }
+
+type fakeClipboard struct{ text string }
+
+func (f *fakeClipboard) ReadText() (string, error) { return f.text, nil }
+
+func (f *fakeClipboard) WriteText(text string) error {
+	f.text = text
+	return nil
+}
+
+func TestYankClipsUnitWithErrorsAndWarns(t *testing.T) {
+	root := t.TempDir()
+	flowsDir := filepath.Join(root, "flows")
+	if err := os.MkdirAll(filepath.Join(flowsDir, "Demo"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(flowsDir, "Demo", "Main.robin"), []byte("IF x = 1 THEN\n"), 0o644); err != nil {
+		t.Fatalf("write Main: %v", err)
+	}
+	clip := &fakeClipboard{}
+	svc := service.New(service.Options{
+		FlowsDir:      flowsDir,
+		WorkspaceDirs: []string{filepath.Join(root, "empty-ws")},
+		Clipboard:     clip,
+	})
+	cfg := config.Default()
+	cfg.FlowsDir = flowsDir
+	app := NewApp(svc, cfg, "")
+	stRep, err := svc.Status(service.StatusRequest{OutDir: flowsDir})
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	app.Update(refreshDoneMsg{status: &stRep})
+
+	app.Update(key("y"))
+	_, cmd := app.Update(key("y"))
+	if cmd == nil {
+		t.Fatal("expected yy to return a clip command")
+	}
+	app.Update(cmd())
+	if !strings.Contains(clip.text, "IF x = 1 THEN") {
+		t.Fatalf("unit with errors was not copied: %q", clip.text)
+	}
+	if app.flashKind != flashWarning || app.flashText != "clipped Demo / Main · ⚠ 1 error" {
+		t.Fatalf("unexpected flash: kind=%v text=%q", app.flashKind, app.flashText)
+	}
+}
