@@ -91,7 +91,7 @@ func TestAppNavigationChordsOverlaysAndConfigHotReload(t *testing.T) {
 
 	// Help overlay opens & closes.
 	app.Update(key("?"))
-	if app.overlay != overlayHelp || !strings.Contains(app.View().Content, "padc Keybindings") {
+	if app.overlay != overlayHelp || !strings.Contains(app.View().Content, "APPLY IN PAD") {
 		t.Fatal("expected help overlay to open")
 	}
 	if h := lipgloss.Height(app.View().Content); h > 36 {
