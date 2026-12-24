@@ -10,6 +10,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/Khaym03/padc/internal/config"
 	"github.com/Khaym03/padc/internal/service"
@@ -91,6 +92,9 @@ func TestAppNavigationChordsOverlaysAndConfigHotReload(t *testing.T) {
 	app.Update(key("?"))
 	if app.overlay != overlayHelp || !strings.Contains(app.View().Content, "padc Keybindings") {
 		t.Fatal("expected help overlay to open")
+	}
+	if h := lipgloss.Height(app.View().Content); h > 36 {
+		t.Fatalf("help overlay makes the view %d lines tall, want at most 36", h)
 	}
 	app.Update(key("esc"))
 	if app.overlay != overlayNone {

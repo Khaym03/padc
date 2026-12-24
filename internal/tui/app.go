@@ -619,6 +619,9 @@ func (a *App) dispatchCommandID(id string) (tea.Model, tea.Cmd) {
 		a.tab = TabKB
 	case "view_connections":
 		a.tab = TabConnections
+	case "pending":
+		a.tab = TabFlows
+		return a.dispatchAction(keymap.Result{Action: keymap.ActionTogglePending})
 	case "clip":
 		return a, a.yankCmd(false)
 	case "clip_bootstrap":
@@ -1024,7 +1027,15 @@ func (a *App) renderFooter(st theme.Styles) string {
 	if a.keys.Mode() == keymap.ModeVisual {
 		modeTag = "[VISUAL]  "
 	}
-	line2 := st.HelpBar.Render(modeTag + "j/k move · 1-4 views · / search · : palette · yy clip · L learn · c check · T theme · D density · ? help · q quit")
+	help := "j/k move · 1-4 views · / search · : palette · yy clip · L learn · c check · T theme · D density · ? help · q quit"
+	if a.tab == TabFlows {
+		if a.flows.InFlowList() {
+			help = "Enter open · j/k move · E export all · 1-4 views · / search · ? help · q quit"
+		} else {
+			help = "Enter copy & next · j/k move · p pending only · e confirm · Esc projects · ? help · q quit"
+		}
+	}
+	line2 := st.HelpBar.Render(modeTag + help)
 	return line1 + "\n" + line2
 }
 
@@ -1034,6 +1045,7 @@ func paletteCommands() []overlay.Command {
 		{ID: "view_check", Label: "View: Check Diagnostics", Shortcut: "2", Category: "View"},
 		{ID: "view_kb", Label: "View: Action KB", Shortcut: "3", Category: "View"},
 		{ID: "view_connections", Label: "View: Connections & KB", Shortcut: "4", Category: "View"},
+		{ID: "pending", Label: "Show only pending steps", Shortcut: "p", Category: "Sync"},
 		{ID: "clip", Label: "Clip selected unit", Shortcut: "yy", Category: "Sync"},
 		{ID: "clip_bootstrap", Label: "Clip Day-0 bootstrap", Shortcut: "yb", Category: "Sync"},
 		{ID: "learn", Label: "Learn from PAD Ctrl+C", Shortcut: "L", Category: "Sync"},

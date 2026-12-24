@@ -123,7 +123,7 @@ func (e *Engine) PendingHint() string {
 		}
 		return "g → [g] top"
 	case "y":
-		return "y → [y] clip/name  [d] desc  [v] default  [b] bootstrap  [n] next modified"
+		return "y → [y] code/name  [d] desc  [v] default  [b] bootstrap  [n] next pending code"
 	case "f":
 		return "f → [e] errors  [m] modified/module  [c] conflicts  [a] all  [f] sidebar"
 	}

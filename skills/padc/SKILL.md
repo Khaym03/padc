@@ -31,7 +31,7 @@ When working as an AI agent, **always use headless subcommands with `--json`**.
 
 Whenever you create a flow or add/modify `Main` Input/Output variables or subflow descriptions,
 create or update `flows/<flow>/flow.io.json`. `padc` merges it over `flow.meta.json` and
-`subflows/*.robin` and displays it in TUI tab `[3 I/O]` (with one-key copy to clipboard) and via
+`subflows/*.robin` and displays it in TUI tab `[1 Flow]` as ordered steps (variables, subflows, `Main`) and via
 `padc io <flow> --json`.
 
 ```json
@@ -94,4 +94,4 @@ padc check <flow> --json
 - **`SYNTAX` layer (silent PAD rejections):** Escape apostrophes inside `$'''...'''` as `\'`, write `%%` for literal percent, never write `%var%` outside strings, never use PAD keywords (`From`, `To`, `Error`, `End`, ...) as bare variable or property names (`Mail['From']`).
 - **`KB` layer:** Check `suggestion` for `sibling_selectors` hints when an argument does not exist on the selected variant, qualify enums as `Module.EnumType.Value`, and only use `ON ERROR` error names declared in `error_handling.errors`.
 - **`REFS` layer:** Use exact `appmask['Screen']['Control']` / `imgrepo['Image']` names from `flow.summary.md` and `ui_controls.summary.json`. For cloud actions missing a connection, ask the user to copy one action in PAD Designer (`Ctrl+C`) and run `padc learn <flow>`.
-- **Handoff to human:** Once `padc check <flow> --json` reports `"error_count": 0`, tell the user which subflow(s) are ready to clip (`padc clip <flow> <subflow>` or `y` in the TUI) and paste (`Ctrl+A`, `Ctrl+V`) into PAD Designer.
+- **Handoff to human:** Once `padc check <flow> --json` reports `"error_count": 0`, tell the user the flow is ready to apply: open it in TUI tab `[1 Flow]` and press `Enter` to copy each pending step in order (or `padc clip <flow> <subflow>` for a single unit), paste into PAD Designer (`Ctrl+A`, `Ctrl+V` for code), save, and press `e` to confirm.
