@@ -46,7 +46,7 @@ func (Help) View(width, height int, st theme.Styles) string {
 			rows: [][2]string{
 				{"j / k, Ctrl-d / u", "Move cursor / half page (supports counts: 5j, 50k)"},
 				{"gg / G, 5gg", "Jump to top / bottom / line (:12 for arbitrary row)"},
-				{"h / l, Tab", "Switch focus between left and right panes"},
+				{"h / l, Tab", "Switch pane · in Flow, Tab walks the values in order"},
 				{"1 2 3 4", "Flow · Check · Action KB · Connections"},
 			},
 		},

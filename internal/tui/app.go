@@ -435,6 +435,11 @@ func (a *App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return a.dispatchAction(res)
 }
 
+func (a *App) setFocus(f views.FocusPane) {
+	a.focus = f
+	a.flows.SetFocus(f)
+}
+
 func (a *App) applySearch(q string) {
 	switch a.tab {
 	case TabFlows:
@@ -469,14 +474,17 @@ func (a *App) dispatchAction(res keymap.Result) (tea.Model, tea.Cmd) {
 	case keymap.ActionViewConnections:
 		a.tab = TabConnections
 	case keymap.ActionFocusLeft:
-		a.focus = views.FocusLeft
+		a.setFocus(views.FocusLeft)
 	case keymap.ActionFocusRight:
-		a.focus = views.FocusRight
+		a.setFocus(views.FocusRight)
 	case keymap.ActionToggleFocus:
-		if a.focus == views.FocusLeft {
-			a.focus = views.FocusRight
-		} else {
-			a.focus = views.FocusLeft
+		switch {
+		case a.focus == views.FocusLeft:
+			a.setFocus(views.FocusRight)
+		case a.tab == TabFlows && a.flows.NextField():
+			// Tab walks through the values before going back to the list.
+		default:
+			a.setFocus(views.FocusLeft)
 		}
 	case keymap.ActionMoveDown:
 		a.moveActive(n)
@@ -557,7 +565,7 @@ func (a *App) dispatchAction(res keymap.Result) (tea.Model, tea.Cmd) {
 			return a, a.copyFieldCmd()
 		} else if a.tab == TabKB && a.focus == views.FocusRight {
 			if a.kbView.JumpToSibling() {
-				a.focus = views.FocusLeft
+				a.setFocus(views.FocusLeft)
 			}
 		}
 	case keymap.ActionYankClip:
@@ -1032,7 +1040,7 @@ func (a *App) renderFooter(st theme.Styles) string {
 		if a.flows.InFlowList() {
 			help = "Enter open · j/k move · E export all · 1-4 views · / search · ? help · q quit"
 		} else {
-			help = "Enter copy & next · j/k move · p pending only · e confirm · Esc projects · ? help · q quit"
+			help = "Enter copy & next · Tab values · j/k move · p pending · e confirm · Esc back · ? help · q quit"
 		}
 	}
 	line2 := st.HelpBar.Render(modeTag + help)

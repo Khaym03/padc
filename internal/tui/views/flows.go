@@ -55,6 +55,7 @@ type FlowsView struct {
 	search        string
 	cursor        int
 	fieldCursor   int
+	detailFocus   bool // The right pane has focus, so steps open at their first value.
 	codeScroll    int
 	codeOverflow  int // Code lines hidden below the pane, as of the last render.
 	selected      map[string]bool
@@ -210,10 +211,29 @@ func (v *FlowsView) restorePosition(key string, field, scroll int) bool {
 func (v *FlowsView) selectStep(i int) {
 	v.cursor = ClampCursor(i, len(v.filtered))
 	v.fieldCursor, v.codeScroll, v.codeOverflow = 0, 0, 0
-	if s, ok := v.SelectedStep(); ok {
+	if s, ok := v.SelectedStep(); ok && !v.detailFocus {
 		v.fieldCursor = s.Start
 	}
 	v.loadPreview()
+}
+
+// SetFocus tells the view which pane has focus. Entering the right pane starts at the first value
+// (the name), so the user can walk through them in order; leaving it restores the step's shortcut.
+func (v *FlowsView) SetFocus(focus FocusPane) {
+	if detail := focus == FocusRight; detail != v.detailFocus {
+		v.detailFocus = detail
+		v.selectStep(v.cursor)
+	}
+}
+
+// NextField moves to the next value of the selected step, reporting false when there are no more.
+func (v *FlowsView) NextField() bool {
+	s, ok := v.SelectedStep()
+	if !ok || v.fieldCursor+1 >= len(s.Fields) {
+		return false
+	}
+	v.fieldCursor++
+	return true
 }
 
 func (v *FlowsView) selectFirstPending() {

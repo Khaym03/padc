@@ -14,6 +14,7 @@ import (
 
 	"github.com/Khaym03/padc/internal/config"
 	"github.com/Khaym03/padc/internal/service"
+	"github.com/Khaym03/padc/internal/tui/views"
 )
 
 func key(s string) tea.KeyPressMsg {
@@ -317,5 +318,68 @@ func TestEnterCopiesEveryStepAndExportConfirms(t *testing.T) {
 	press("e")
 	if got := app.View().Content; !strings.Contains(got, "Demo · up to date") {
 		t.Fatalf("expected every step confirmed after export:\n%s", got)
+	}
+}
+
+func TestTabWalksStepValuesInOrder(t *testing.T) {
+	root := t.TempDir()
+	flowsDir := filepath.Join(root, "flows")
+	demo := filepath.Join(flowsDir, "Demo")
+	if err := os.MkdirAll(filepath.Join(demo, "subflows"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(demo, "subflows", "Worker.robin"), []byte("SET B TO 2\n"), 0o644); err != nil {
+		t.Fatalf("write Worker: %v", err)
+	}
+	clip := &fakeClipboard{}
+	svc := service.New(service.Options{FlowsDir: flowsDir, WorkspaceDirs: []string{filepath.Join(root, "ws")}, Clipboard: clip})
+	cfg := config.Default()
+	cfg.FlowsDir = flowsDir
+	app := NewApp(svc, cfg, "")
+	// Modified subflows shortcut straight to their code from the list.
+	status := &service.StatusReport{Flows: []service.FlowStatus{{
+		FlowName: "Demo", Dir: demo,
+		Units: []service.UnitStatus{{Name: "Worker", RelPath: "subflows/Worker.robin", State: service.StateModified}},
+	}}}
+	ioRep := &service.FlowIOReport{Flows: []service.FlowIOContract{{
+		FlowName: "Demo",
+		Subflows: []service.IOSubflow{{Name: "Worker", InputParams: []string{"User"}, State: service.StateSynced}},
+	}}}
+	app.Update(refreshDoneMsg{status: status, ioReport: ioRep})
+
+	field := func() string {
+		f, _, _ := app.flows.SelectedField()
+		return f.Label
+	}
+	if field() != "Code" {
+		t.Fatalf("list shortcut = %q, want Code", field())
+	}
+	for _, enterPane := range []string{"tab", "l"} {
+		app.Update(key(enterPane))
+		for i, want := range []string{"Name", "Input", "Code"} {
+			if i > 0 {
+				app.Update(key("tab"))
+			}
+			if app.focus != views.FocusRight || field() != want {
+				t.Fatalf("%s: stop %d = %q (focus %v), want %q", enterPane, i, field(), app.focus, want)
+			}
+		}
+		app.Update(key("tab"))
+		if app.focus != views.FocusLeft || field() != "Code" {
+			t.Fatalf("%s: Tab after the last value should return to the list, got focus %v field %q", enterPane, app.focus, field())
+		}
+	}
+
+	// Copy what is needed along the way.
+	app.Update(key("tab"))
+	_, cmd := app.Update(key("enter"))
+	app.Update(cmd())
+	if clip.text != "Worker" || field() != "Input" {
+		t.Fatalf("clipboard = %q, field = %q; want Worker then Input", clip.text, field())
+	}
+	// A refresh must not lose the position.
+	app.Update(refreshDoneMsg{status: status, ioReport: ioRep})
+	if field() != "Input" {
+		t.Fatalf("refresh moved the field to %q", field())
 	}
 }
