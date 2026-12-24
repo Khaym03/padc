@@ -68,6 +68,7 @@ type refreshDoneMsg struct {
 	kbIdx       *kb.Index
 	kbInfo      kb.SourceInfo
 	changedFile string
+	ioErr       error
 	err         error
 }
 
@@ -187,6 +188,8 @@ func (a *App) refreshAllCmd(changedFile string) tea.Cmd {
 		}
 		if ioRep, err := svc.FlowIO(service.FlowIORequest{OutDir: flowsDir}); err == nil {
 			msg.ioReport = &ioRep
+		} else if st := msg.status; st != nil && len(st.Flows) > 0 {
+			msg.ioErr = err // Otherwise variables would silently go missing from the steps.
 		}
 		if conns, err := svc.Connections(service.ConnectionsRequest{OutDir: flowsDir}); err == nil {
 			msg.conns = conns
@@ -273,10 +276,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.check = m.check
 			a.checks.SetReport(m.check)
 		}
-		a.flows.SetData(a.status, a.check)
 		if m.ioReport != nil {
 			a.ioReport = m.ioReport
 		}
+		a.flows.SetData(a.status, a.check, a.ioReport)
 		a.ioView.SetData(a.ioReport, a.flows.SelectedFlowName())
 		if m.kbIdx != nil && a.kbIdx == nil {
 			a.kbIdx = m.kbIdx
@@ -292,6 +295,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				errs = a.check.ErrorCount
 			}
 			a.setFlash(flashInfo, fmt.Sprintf("● %s updated · %d errors · press yy to clip", filepath.Base(m.changedFile), errs))
+		}
+		if m.ioErr != nil {
+			a.setFlash(flashError, "variables not updated: "+m.ioErr.Error())
 		}
 		return a, nil
 

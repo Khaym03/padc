@@ -1,6 +1,8 @@
 package views
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -49,7 +51,7 @@ func TestAllViewsRenderAndNavigate(t *testing.T) {
 	}
 
 	fv := NewFlowsView()
-	fv.SetData(status, check)
+	fv.SetData(status, check, nil)
 	// Single flow auto-enters into subflows and shows clean subflow names (no "Orders / Worker").
 	if fv.InFlowList() || fv.ActiveFlow() != "Orders" {
 		t.Fatalf("expected auto-enter into single flow Orders, got inList=%v active=%q", fv.InFlowList(), fv.ActiveFlow())
@@ -87,7 +89,7 @@ func TestAllViewsRenderAndNavigate(t *testing.T) {
 		},
 	}
 	fvMulti := NewFlowsView()
-	fvMulti.SetData(multiStatus, nil)
+	fvMulti.SetData(multiStatus, nil, nil)
 	if !fvMulti.InFlowList() || fvMulti.RowCount() != 2 {
 		t.Fatalf("multi-flow view should start in flow list with 2 flows, got inList=%v count=%d", fvMulti.InFlowList(), fvMulti.RowCount())
 	}
@@ -254,5 +256,126 @@ func TestCheckViewShowsFullHintsAtAnyWidth(t *testing.T) {
 	cv.SetReport(report)
 	if got := squash(stripANSI(cv.renderRight(57, 24, true, st))); !strings.Contains(got, squash("hint: "+long+"1")) {
 		t.Fatalf("hint is cut at width 57:\n%s", got)
+	}
+}
+
+func testStepFlow(t *testing.T) (*service.StatusReport, *service.FlowIOReport) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "subflows"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	for rel, code := range map[string]string{
+		"Main.robin":           "CALL Load\n",
+		"subflows/Load.robin":  strings.Repeat("SET A TO 1\n", 60) + "SET Last TO 1\n",
+		"subflows/Close.robin": "SET C TO 1\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(rel)), []byte(code), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+	status := &service.StatusReport{Flows: []service.FlowStatus{{
+		FlowName: "Orders",
+		Dir:      dir,
+		Units: []service.UnitStatus{
+			{Name: "Main", RelPath: "Main.robin", State: service.StateModified},
+			{Name: "Close", RelPath: "subflows/Close.robin", State: service.StateSynced},
+			{Name: "Load", RelPath: "subflows/Load.robin", State: service.StateNew},
+		},
+	}}}
+	ioRep := &service.FlowIOReport{Flows: []service.FlowIOContract{{
+		FlowName:    "Orders",
+		Description: "Processes orders",
+		Inputs: []service.IOVariable{
+			{Name: "InDone", ExternalName: "InDone", DataType: "Text", State: service.StateSynced},
+			{Name: "InPath", ExternalName: "InPath", DataType: "Text", DefaultValue: "cfg.json", Description: "Config path", State: service.StateNew},
+		},
+		Subflows: []service.IOSubflow{
+			{Name: "Close", File: "subflows/Close.robin", State: service.StateSynced},
+			{Name: "Load", InputParams: []string{"Path"}, State: service.StateNew},
+		},
+	}}}
+	return status, ioRep
+}
+
+func TestFlowsViewShowsOrderedSteps(t *testing.T) {
+	st := theme.Build("muted-slate", "normal")
+	status, ioRep := testStepFlow(t)
+	fv := NewFlowsView()
+	fv.SetData(status, nil, ioRep)
+
+	// Opens on the first pending step, not on the first row.
+	if s, ok := fv.SelectedStep(); !ok || s.Name != "InPath" {
+		t.Fatalf("expected first pending step InPath, got %+v ok=%v", s, ok)
+	}
+	if _, ok := fv.Selected(); ok {
+		t.Fatal("a variable has no Robin unit to clip")
+	}
+	got := stripANSI(fv.View(100, 24, FocusLeft, st))
+	last := -1
+	for _, want := range []string{"Orders · 3 pending", "1. VARIABLES", "2. SUBFLOWS", "3. MAIN"} {
+		i := strings.Index(got, want)
+		if i <= last {
+			t.Fatalf("expected %q in order in:\n%s", want, got)
+		}
+		last = i
+	}
+	for _, want := range []string{"In PAD: Variables", "cfg.json", "Config path"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("expected %q in:\n%s", want, got)
+		}
+	}
+
+	// The position survives refreshes even when rows are added above it.
+	fv.Move(2, FocusLeft)
+	fv.Move(1, FocusRight)
+	ioRep.Flows[0].Inputs = append(ioRep.Flows[0].Inputs, service.IOVariable{Name: "InExtra", State: service.StateNew})
+	fv.SetData(status, nil, ioRep)
+	if s, _ := fv.SelectedStep(); s.Name != "Load" || s.Fields[fv.fieldCursor].Label != "Input" {
+		t.Fatalf("expected to stay on Load/Input, got %s field %d", s.Name, fv.fieldCursor)
+	}
+
+	fv.BackToFlows()
+	if got := stripANSI(fv.View(100, 24, FocusLeft, st)); !strings.Contains(got, "4 pending") || !strings.Contains(got, "Processes orders") {
+		t.Fatalf("unexpected project list:\n%s", got)
+	}
+}
+
+func TestFlowsViewScrollsCodeAndFitsAnySize(t *testing.T) {
+	status, ioRep := testStepFlow(t)
+	for _, density := range []string{"compact", "normal", "comfortable"} {
+		st := theme.Build("muted-slate", density)
+		for _, size := range [][2]int{{160, 40}, {80, 20}, {40, 9}} {
+			w, h := size[0], size[1]
+			fv := NewFlowsView()
+			fv.SetData(status, nil, ioRep)
+			fv.SetSearch("load")
+			leftW := max(26, (w*42)/100)
+			rightW := max(20, w-leftW-1)
+			seenEnd := false
+			for range 80 {
+				for name, pane := range map[string][2]any{
+					"left":  {fv.renderLeft(leftW, h, true, st), leftW},
+					"right": {fv.renderRight(rightW, h, true, st), rightW},
+				} {
+					text, paneW := pane[0].(string), pane[1].(int)
+					if got := lipgloss.Height(lipgloss.NewStyle().Width(paneW).Render(text)); got > h {
+						t.Fatalf("%s %dx%d: %s pane height %d exceeds %d:\n%s", density, w, h, name, got, h, stripANSI(text))
+					}
+					seenEnd = seenEnd || strings.Contains(stripANSI(text), "SET Last") || strings.Contains(stripANSI(text), "61 │")
+				}
+				fv.Move(1, FocusRight)
+			}
+			if !seenEnd {
+				t.Fatalf("%s %dx%d: end of code never visible", density, w, h)
+			}
+			for range 80 {
+				fv.renderRight(rightW, h, true, st)
+				fv.Move(-1, FocusRight)
+			}
+			if fv.fieldCursor != 0 || fv.codeScroll != 0 {
+				t.Fatalf("%s %dx%d: expected to return to top, field=%d scroll=%d", density, w, h, fv.fieldCursor, fv.codeScroll)
+			}
+		}
 	}
 }

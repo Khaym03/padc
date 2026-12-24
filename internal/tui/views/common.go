@@ -44,6 +44,20 @@ func (f FilterMode) Label() string {
 	}
 }
 
+// matches reports whether s is visible under f.
+func (f FilterMode) matches(s Step) bool {
+	switch f {
+	case FilterErrors:
+		return s.Unit.ErrorCount > 0
+	case FilterModified:
+		return s.State == service.StateModified
+	case FilterConflicts:
+		return s.State == service.StateConflict
+	default:
+		return true
+	}
+}
+
 // ClampCursor keeps cursor inside [0, total-1].
 func ClampCursor(cursor, total int) int {
 	if total <= 0 {
@@ -129,6 +143,22 @@ func BadgeForState(state service.UnitState, st theme.Styles) string {
 		return st.BadgeNew.Render("NEW")
 	default:
 		return st.BadgeSynced.Render("SYN")
+	}
+}
+
+// stateLabel returns the icon, plain-word label, and style describing a sync state.
+func stateLabel(state service.UnitState, st theme.Styles) (icon, label string, style lipgloss.Style) {
+	switch state {
+	case service.StateModified:
+		return "●", "modified", st.BadgeModified
+	case service.StateConflict:
+		return "!", "conflict", st.BadgeConflict
+	case service.StateOutdated:
+		return "↓", "outdated", st.BadgeOutdated
+	case service.StateNew:
+		return "●", "new", st.BadgeNew
+	default:
+		return "✓", "", st.BadgeSynced
 	}
 }
 
