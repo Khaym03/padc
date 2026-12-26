@@ -197,5 +197,14 @@ func (h host) PickFolder(title, start string) (string, error) {
 		PromptForSingleSelection()
 }
 
+func (h host) SaveFile(title, defaultName string) (string, error) {
+	return h.app.Dialog.SaveFile().
+		SetMessage(title).
+		SetFilename(defaultName).
+		AddFilter("Markdown (*.md)", "*.md").
+		CanCreateDirectories(true).
+		PromptForSingleSelection()
+}
+
 func (h host) OpenURL(url string) error     { return h.app.Browser.OpenURL(url) }
 func (h host) OpenFolder(path string) error { return h.app.Browser.OpenFile(path) }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Khaym03/padc/internal/kb"
@@ -102,13 +103,34 @@ func (s *Service) KBUpdate(ctx context.Context, req KBUpdateRequest) (kb.UpdateR
 	return res, nil
 }
 
+// DetectFlowModules returns the Action KB modules referenced by the exported flow's scripts.
+func (s *Service) DetectFlowModules(flow string) ([]string, error) {
+	idx, err := s.loadKB()
+	if err != nil {
+		return nil, err
+	}
+	flowDir, _, err := s.resolveSingleFlowDir(flow)
+	if err != nil {
+		return nil, err
+	}
+	var scripts []string
+	for _, u := range listExportedUnits(flowDir) {
+		if raw, err := os.ReadFile(u.Path); err == nil {
+			scripts = append(scripts, string(raw))
+		}
+	}
+	return idx.DetectModules(scripts), nil
+}
+
 // ContextRequest configures generating an AI Context Pack for an exported flow.
 type ContextRequest struct {
-	Flow    string
-	OutDir  string // Exported flows directory
-	Modules []string
-	Copy    bool
-	OutFile string
+	Flow                  string
+	OutDir                string // Exported flows directory
+	Modules               []string
+	Copy                  bool
+	OutFile               string
+	IncludeCode           bool
+	IncludeResponseFormat bool
 }
 
 // ContextReport wraps the generated ContextPack plus delivery status.
@@ -157,10 +179,11 @@ func (s *Service) BuildContext(req ContextRequest) (ContextReport, error) {
 		summaryMD = string(raw)
 	}
 
+	units := listExportedUnits(flowDir)
 	modules := req.Modules
 	if len(modules) == 0 {
 		var scripts []string
-		for _, u := range listExportedUnits(flowDir) {
+		for _, u := range units {
 			if raw, err := os.ReadFile(u.Path); err == nil {
 				scripts = append(scripts, string(raw))
 			}
@@ -168,12 +191,32 @@ func (s *Service) BuildContext(req ContextRequest) (ContextReport, error) {
 		modules = idx.DetectModules(scripts)
 	}
 
+	var files []kb.ContextFile
+	if req.IncludeCode {
+		ioPath := filepath.Join(flowDir, "flow.io.json")
+		if raw, err := os.ReadFile(ioPath); err == nil {
+			files = append(files, kb.ContextFile{Path: "flow.io.json", Content: string(raw)})
+		}
+		var unitFiles []kb.ContextFile
+		for _, u := range units {
+			if raw, err := os.ReadFile(u.Path); err == nil {
+				unitFiles = append(unitFiles, kb.ContextFile{Path: filepath.ToSlash(u.RelPath), Content: string(raw)})
+			}
+		}
+		slices.SortFunc(unitFiles, func(a, b kb.ContextFile) int {
+			return strings.Compare(strings.ToLower(a.Path), strings.ToLower(b.Path))
+		})
+		files = append(files, unitFiles...)
+	}
+
 	pack := idx.BuildContext(kb.ContextInput{
-		FlowName:        flowName,
-		FlowID:          flowID,
-		Modules:         modules,
-		SummaryMarkdown: summaryMD,
-		SubflowScope:    s.opts.SubflowScope,
+		FlowName:              flowName,
+		FlowID:                flowID,
+		Modules:               modules,
+		SummaryMarkdown:       summaryMD,
+		SubflowScope:          s.opts.SubflowScope,
+		Files:                 files,
+		IncludeResponseFormat: req.IncludeResponseFormat,
 	})
 
 	rep := ContextReport{Pack: pack}

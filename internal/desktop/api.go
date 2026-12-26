@@ -25,6 +25,7 @@ type API struct {
 // Host is what the window toolkit provides.
 type Host interface {
 	PickFolder(title, start string) (string, error)
+	SaveFile(title, defaultName string) (string, error)
 	OpenURL(url string) error
 	OpenFolder(path string) error
 }
@@ -231,10 +232,60 @@ func (a *API) Learn(flow string) (service.LearnReport, error) {
 	return rep, err
 }
 
-// CopyContext copies the context pack that explains the flow to an AI.
-func (a *API) CopyContext(flow string) error {
-	_, err := a.engine.service().BuildContext(service.ContextRequest{Flow: flow, Copy: true})
+// FlowModules returns the Action KB modules currently detected in a flow's Robin files.
+func (a *API) FlowModules(flow string) ([]string, error) {
+	return a.engine.service().DetectFlowModules(flow)
+}
+
+// CopyContext copies the context pack that explains the flow to an AI, including current flow files
+// and response format instructions so browser-based AIs can work end-to-end.
+func (a *API) CopyContext(flow string, modules []string) error {
+	_, err := a.engine.service().BuildContext(service.ContextRequest{
+		Flow:                  flow,
+		Modules:               modules,
+		Copy:                  true,
+		IncludeCode:           true,
+		IncludeResponseFormat: true,
+	})
 	return err
+}
+
+// SaveContext saves the full AI context pack as a Markdown file to attach in a browser-based AI.
+// It returns "" when the user cancels the save dialog.
+func (a *API) SaveContext(flow, title string, modules []string) (string, error) {
+	path, err := a.host.SaveFile(title, flow+"-ai-context.md")
+	if err != nil || path == "" {
+		return "", err
+	}
+	if _, err := a.engine.service().BuildContext(service.ContextRequest{
+		Flow:                  flow,
+		Modules:               modules,
+		OutFile:               path,
+		IncludeCode:           true,
+		IncludeResponseFormat: true,
+	}); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// ClipboardText reads plain text from the clipboard.
+func (a *API) ClipboardText() (string, error) {
+	return a.engine.service().ReadClipboard()
+}
+
+// PreviewAIResponse parses a web AI Markdown response and previews what files would change.
+func (a *API) PreviewAIResponse(flow, text string) (service.AIApplyPreview, error) {
+	return a.engine.service().PreviewAIResponse(flow, text)
+}
+
+// ApplyAIResponse writes files parsed from a web AI Markdown response into the flow folder.
+func (a *API) ApplyAIResponse(flow, text string) (service.AIApplyResult, error) {
+	res, err := a.engine.service().ApplyAIResponse(flow, text)
+	if err == nil {
+		a.engine.refresh()
+	}
+	return res, err
 }
 
 // CopyText copies plain text.

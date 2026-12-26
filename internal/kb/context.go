@@ -8,13 +8,21 @@ import (
 	"github.com/Khaym03/padc/internal/robin"
 )
 
+// ContextFile embeds an existing flow file in the AI Context Pack (useful for browser-based AIs).
+type ContextFile struct {
+	Path    string
+	Content string
+}
+
 // ContextInput configures building a compact AI Context Pack for a flow.
 type ContextInput struct {
-	Modules         []string
-	FlowName        string
-	FlowID          string
-	SummaryMarkdown string
-	SubflowScope    string // "global" or "local"; adds the matching rule for new subflows.
+	Modules               []string
+	FlowName              string
+	FlowID                string
+	SummaryMarkdown       string
+	SubflowScope          string // "global" or "local"; adds the matching rule for new subflows.
+	Files                 []ContextFile
+	IncludeResponseFormat bool
 }
 
 // ContextPack holds the rendered AI Context Pack and metadata.
@@ -193,6 +201,29 @@ func (idx *Index) BuildContext(in ContextInput) ContextPack {
 		}
 	}
 
+	if len(in.Files) > 0 {
+		b.WriteString("## Current Flow Files\n\n")
+		for _, f := range in.Files {
+			lang := fenceLangForPath(f.Path)
+			fence := fenceForContent(f.Content)
+			fmt.Fprintf(&b, "%s%s file=\"%s\"\n%s", fence, lang, f.Path, f.Content)
+			if f.Content != "" && !strings.HasSuffix(f.Content, "\n") {
+				b.WriteByte('\n')
+			}
+			fmt.Fprintf(&b, "%s\n\n", fence)
+		}
+	}
+
+	if in.IncludeResponseFormat {
+		b.WriteString("## Extra Action KB Reference\n\n")
+		b.WriteString("If your environment can read GitHub repositories and you need an action module not listed above, check `skills/padc/SKILL.md` and `assets/kb/` in https://github.com/Khaym03/padc.\n\n")
+		b.WriteString("## Output Format (for padc desktop import)\n\n")
+		b.WriteString("Return every created or modified file as a complete Markdown code block with `file=\"<relative-path>\"` in the opening fence so the user can paste your response straight into **padc desktop**. Allowed paths: `main.robin`, `subflows/<Name>.robin`, `flow.io.json`, and `flow.summary.md`.\n\n")
+		b.WriteString("Example:\n\n")
+		b.WriteString("````markdown\n```robin file=\"subflows/Example.robin\"\n...\n```\n\n```robin file=\"main.robin\"\n...\n```\n\n```json file=\"flow.io.json\"\n{ ... }\n```\n````\n\n")
+		b.WriteString("Only include files you created or changed, and always output each file's full content (not diffs or partial snippets).\n\n")
+	}
+
 	md := b.String()
 	return ContextPack{
 		FlowName:    in.FlowName,
@@ -205,4 +236,32 @@ func (idx *Index) BuildContext(in ContextInput) ContextPack {
 		Bytes:       len(md),
 		Markdown:    md,
 	}
+}
+
+func fenceLangForPath(path string) string {
+	lower := strings.ToLower(path)
+	switch {
+	case strings.HasSuffix(lower, ".json"):
+		return "json"
+	case strings.HasSuffix(lower, ".md"):
+		return "markdown"
+	default:
+		return "robin"
+	}
+}
+
+func fenceForContent(content string) string {
+	maxRun := 2
+	run := 0
+	for i := 0; i < len(content); i++ {
+		if content[i] == '`' {
+			run++
+			if run > maxRun {
+				maxRun = run
+			}
+		} else {
+			run = 0
+		}
+	}
+	return strings.Repeat("`", maxRun+1)
 }
