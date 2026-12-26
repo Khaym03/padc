@@ -97,6 +97,25 @@ tasks:
       - task: lint
       - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-msi.ps1 -Version "{{.MSI_VERSION}}" -Arch "{{.ARCH}}" -SignCertThumbprint "{{.CERT_THUMBPRINT}}"
 
+  desktop:frontend:
+    desc: Install the frontend packages and build it
+    dir: cmd/padc-desktop/frontend
+    cmds:
+      - npm ci
+      - npm run build
+
+  desktop:run:
+    desc: Run the desktop app from source (Windows)
+    deps: [desktop:frontend]
+    cmds:
+      - go run ./cmd/padc-desktop
+
+  desktop:installer:
+    desc: Build the CLI, the MSI, and the desktop app with its installer
+    deps: [msi]
+    cmds:
+      - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-desktop.ps1 -Version "{{.MSI_VERSION}}"
+
   release:tag:
     desc: Create an annotated Git tag vX.Y.Z on a clean working tree
     preconditions:

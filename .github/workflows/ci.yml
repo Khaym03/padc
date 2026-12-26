@@ -25,6 +25,23 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: cmd/padc-desktop/frontend/package-lock.json
+
+      - name: Test and build the desktop frontend
+        shell: pwsh
+        working-directory: cmd/padc-desktop/frontend
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build
+
       - name: Check formatting (gofmt)
         shell: pwsh
         run: |
@@ -50,3 +67,7 @@ jobs:
       - name: Build padc binary
         shell: pwsh
         run: go build -o build/padc.exe ./cmd/padc
+
+      - name: Build padc desktop app
+        shell: pwsh
+        run: go build -tags production -ldflags "-H windowsgui" -o build/padc-desktop.exe ./cmd/padc-desktop

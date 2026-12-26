@@ -16,3 +16,6 @@
 *.cmd text eol=crlf
 
 *.gz binary
+*.nsi text eol=lf
+*.ico binary
+*.png binary
