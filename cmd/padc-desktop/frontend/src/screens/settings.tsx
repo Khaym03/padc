@@ -11,7 +11,7 @@ export function SettingsScreen() {
   const t = useT()
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="grid max-w-xl gap-8 p-5 pb-10">
+      <div className="grid w-full max-w-2xl grid-cols-1 gap-7 p-6 pb-10">
         <h1 className="text-lg font-semibold">{t("nav.settings")}</h1>
         <Updates />
         <Section title={t("settings.appearance")}>

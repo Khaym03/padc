@@ -107,7 +107,7 @@ function ActionDetail({ action, onOpen }: { action: KBAction; onOpen: (id: strin
       (err) => toast.error(t("error.copy"), { description: errorText(err) }),
     )
   return (
-    <div className="grid max-w-3xl gap-5 p-5">
+    <div className="grid w-full grid-cols-1 gap-5 p-6">
       <h1 className="selectable text-base font-semibold break-all">{action.actionId}</h1>
       {(["template", "example"] as const).map((part) => {
         const code = part === "template" ? action.template : action.golden_example
@@ -167,7 +167,7 @@ function ActionDetail({ action, onOpen }: { action: KBAction; onOpen: (id: strin
 
 function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
-    <section>
+    <section className="min-w-0">
       <div className="mb-1.5 flex min-h-8 items-center justify-between">
         <h2 className="font-medium">{title}</h2>
         {aside}

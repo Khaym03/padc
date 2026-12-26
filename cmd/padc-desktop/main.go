@@ -11,6 +11,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/updater"
@@ -44,6 +47,8 @@ func run() error {
 		return err
 	}
 	var window *application.WebviewWindow
+	var started atomic.Bool
+	var startOnce sync.Once
 
 	// When an update is being installed, this process is the helper that replaces the executable:
 	// New does that work and never returns, so nothing may run before it.
@@ -88,6 +93,20 @@ func run() error {
 	opts := desktop.Options{
 		Service: service.DefaultOptions(),
 		Emit:    func(name string, data any) { app.Event.Emit(name, data) },
+		OnStart: func() {
+			started.Store(true)
+			startOnce.Do(func() {
+				if window == nil {
+					return
+				}
+				// Nudge the frameless window by 1px so WebView2 flushes its first paint.
+				w, h := window.Size()
+				if w > 0 && h > 0 {
+					window.SetSize(w+1, h)
+					window.SetSize(w, h)
+				}
+			})
+		},
 	}
 	configurePlatform(&opts)
 	api, err := desktop.New(opts, host{app}, updates)
@@ -110,6 +129,21 @@ func run() error {
 
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
+	go func() {
+		for _, delay := range []time.Duration{900 * time.Millisecond, 1500 * time.Millisecond} {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
+			if started.Load() {
+				return
+			}
+			if window != nil {
+				window.Reload()
+			}
+		}
+	}()
 	go desktop.Run(ctx, api)
 	if len(embeddedCLI) > 0 {
 		// After an update the CLI on disk is the previous one. PATH is left alone here: the

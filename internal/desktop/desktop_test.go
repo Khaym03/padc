@@ -399,3 +399,13 @@ func TestUpdateWithoutChecksumIsRejected(t *testing.T) {
 		t.Errorf("rejected a verified release: %v", err)
 	}
 }
+
+func TestStartCallsOnStart(t *testing.T) {
+	f := newFixture(t)
+	called := 0
+	f.api.engine.opts.OnStart = func() { called++ }
+	f.api.Start()
+	if called != 1 {
+		t.Fatalf("OnStart called %d times, want 1", called)
+	}
+}

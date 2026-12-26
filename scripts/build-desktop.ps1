@@ -78,6 +78,9 @@ try {
 
     Write-Host "==> [4/4] Building the installer..." -ForegroundColor Cyan
     Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $WebView2Setup
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        Import-Module (Join-Path $PSHOME "Modules\Microsoft.PowerShell.Security")
+    }
     $sig = Get-AuthenticodeSignature $WebView2Setup
     if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") {
         throw "The WebView2 installer that was downloaded is not signed by Microsoft."

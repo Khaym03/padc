@@ -33,7 +33,7 @@ export function CheckScreen() {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="grid max-w-3xl gap-6 p-5">
+      <div className="grid w-full grid-cols-1 gap-6 p-6">
         <header className="flex flex-wrap items-center gap-3">
           <h1 className="flex-1 text-lg font-semibold">
             {flow.diagnostics.length === 0
@@ -48,7 +48,7 @@ export function CheckScreen() {
           )}
         </header>
         {[...groups].map(([unit, list]) => (
-          <section key={unit}>
+          <section key={unit} className="min-w-0">
             <h2 className="mb-2 font-medium">{unit}</h2>
             <ul className="divide-y rounded-md border">
               {list.map((d, i) => (
@@ -61,7 +61,7 @@ export function CheckScreen() {
                   <div className="min-w-0 flex-1">
                     <p className="break-words">{d.message}</p>
                     {d.suggestion && <p className="text-muted-foreground mt-0.5 break-words">{d.suggestion}</p>}
-                    {d.snippet && <code className="bg-muted mt-1.5 block overflow-x-auto rounded px-2 py-1 font-mono text-xs whitespace-pre">{d.snippet}</code>}
+                    {d.snippet && <code className="bg-muted mt-1.5 block max-w-full rounded px-2.5 py-1.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{d.snippet}</code>}
                     <p className="text-muted-foreground mt-1 text-xs">
                       {[d.line ? t("check.line", { n: d.line }) : "", d.rule].filter(Boolean).join(" · ")}
                     </p>

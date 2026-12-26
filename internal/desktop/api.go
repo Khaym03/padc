@@ -56,6 +56,9 @@ type Bootstrap struct {
 
 // Start returns the state to draw first; later changes arrive as events.
 func (a *API) Start() Bootstrap {
+	if a.engine.opts.OnStart != nil {
+		a.engine.opts.OnStart()
+	}
 	return Bootstrap{
 		CLI:         a.cliStatus(),
 		Version:     a.updates.current,

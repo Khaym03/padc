@@ -38,7 +38,14 @@ export function Nav() {
           <Icon className="size-4 shrink-0" />
           <span className="max-md:sr-only">{t(label)}</span>
           {screen === "check" && !!flow?.errors && (
-            <span className="text-destructive text-xs tabular-nums max-md:absolute max-md:top-0.5 max-md:right-1 md:ml-auto">{flow.errors}</span>
+            <span
+              className={cn(
+                "bg-destructive/12 text-destructive ring-destructive/20 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-medium tabular-nums ring-1 ring-inset",
+                "max-md:absolute max-md:top-0.5 max-md:right-0.5 max-md:h-4 max-md:min-w-4 max-md:px-1 max-md:text-[10px] md:ml-auto",
+              )}
+            >
+              {flow.errors > 99 ? "99+" : flow.errors}
+            </span>
           )}
         </button>
       ))}

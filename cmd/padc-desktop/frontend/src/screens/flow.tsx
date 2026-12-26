@@ -184,7 +184,7 @@ function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
 
   return (
     <section className="min-h-0 min-w-0 flex-1 overflow-y-auto" aria-label={step.name}>
-      <div className="grid max-w-3xl gap-5 p-5">
+      <div className="grid w-full grid-cols-1 gap-5 p-6">
         <header className="grid gap-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h1 className="selectable min-w-0 text-lg font-semibold break-words">{step.name}</h1>

@@ -35,6 +35,7 @@ type Options struct {
 	PreferencesPath string
 	Service         service.Options // FlowsDir and SubflowScope are taken from the user's settings.
 	Emit            func(event string, data any)
+	OnStart         func()
 }
 
 // engine owns the snapshot. mu guards every field below it; refreshMu serializes whole refreshes so

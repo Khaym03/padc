@@ -12,7 +12,7 @@ export function RadioCard({ className, children, ...props }: ComponentProps<type
   return (
     <Primitive.Item
       className={cn(
-        "hover:bg-accent/60 data-[state=checked]:border-foreground data-[state=checked]:bg-accent/60 rounded-md border px-3 py-2.5 text-left transition-colors",
+        "rounded-lg border-2 border-border px-3.5 py-2.5 text-left transition-colors hover:border-foreground/30 hover:bg-accent/60 data-[state=checked]:border-foreground data-[state=checked]:bg-accent/70",
         className,
       )}
       {...props}
