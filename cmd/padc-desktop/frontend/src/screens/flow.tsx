@@ -1,9 +1,11 @@
-import { Copy, Ellipsis, FolderOpen, GraduationCap, Pencil, RefreshCw, Sparkles } from "lucide-react"
+import { ClipboardPaste, Copy, Ellipsis, FolderOpen, GraduationCap, Pencil, RefreshCw, Sparkles } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { CodeBlock } from "@/components/code-block"
+import { ContextDialog } from "@/components/context-dialog"
 import { DetectFlows } from "@/components/detect"
+import { ImportAIDialog } from "@/components/import-ai-dialog"
 import { StatusIcon, StatusLabel } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -45,9 +47,12 @@ export function FlowScreen() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-      <StepList flow={flow} selected={step} />
-      {step && <StepDetail key={step.key} flow={flow} step={step} />}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <FlowToolbar flow={flow} />
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <StepList flow={flow} selected={step} />
+        {step && <StepDetail key={step.key} flow={flow} step={step} />}
+      </div>
     </div>
   )
 }
@@ -61,7 +66,7 @@ function StepList({ flow, selected }: { flow: Flow; selected?: Step }) {
 
   return (
     <section className="flex max-h-[42%] min-h-0 shrink-0 flex-col border-b lg:max-h-none lg:w-80 lg:border-r lg:border-b-0">
-      <header className="flex items-center gap-2 py-2 pr-2 pl-4">
+      <header className="flex items-center gap-2 px-4 py-2">
         <p className="min-w-0 flex-1 truncate font-medium" aria-live="polite">
           {summary}
         </p>
@@ -69,7 +74,6 @@ function StepList({ flow, selected }: { flow: Flow; selected?: Step }) {
           {t("flow.pendingOnly")}
           <Switch checked={onlyPending} onCheckedChange={useUI.getState().setOnlyPending} />
         </label>
-        <FlowMenu flow={flow} />
       </header>
       {!flow.inPad && <p className="text-muted-foreground border-y px-4 py-2 text-xs">{t("flow.notInPad")}</p>}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
@@ -318,10 +322,12 @@ export function useLearn() {
   }
 }
 
-function FlowMenu({ flow }: { flow: Flow }) {
+function FlowToolbar({ flow }: { flow: Flow }) {
   const t = useT()
   const learn = useLearn()
   const [renaming, setRenaming] = useState(false)
+  const [contextOpen, setContextOpen] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [name, setName] = useState("")
 
   const run = (work: Promise<unknown>, done?: string) =>
@@ -332,41 +338,69 @@ function FlowMenu({ flow }: { flow: Flow }) {
 
   return (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label={t("flow.menu")}>
-            <Ellipsis />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={() => run(api.copyContext(flow.name), t("flow.context.done"))}>
-            <Sparkles />
-            {t("flow.context")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => void learn(flow.name)}>
-            <GraduationCap />
-            {t("flow.learn")}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            onSelect={() => {
-              setName(flow.name)
-              setRenaming(true)
-            }}
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-3 py-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            variant="secondary"
+            size="sm"
+            title={t("flow.context")}
+            onClick={() => setContextOpen(true)}
           >
-            <Pencil />
-            {t("flow.rename")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => run(api.openFlowFolder(flow.name))}>
-            <FolderOpen />
-            {t("flow.folder")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => run(api.refresh())}>
-            <RefreshCw />
-            {t("flow.refresh")}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            <Sparkles className="size-3.5!" />
+            {t("flow.context.short")}
+          </Button>
+          <Button variant="outline" size="sm" title={t("flow.importAI")} onClick={() => setImporting(true)}>
+            <ClipboardPaste className="size-3.5!" />
+            {t("flow.importAI.short")}
+          </Button>
+        </div>
+
+        <div className="ml-auto flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            title={t("flow.folder")}
+            aria-label={t("flow.folder")}
+            onClick={() => run(api.openFlowFolder(flow.name))}
+          >
+            <FolderOpen className="size-3.5!" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            title={t("flow.refresh")}
+            aria-label={t("flow.refresh")}
+            onClick={() => run(api.refresh())}
+          >
+            <RefreshCw className="size-3.5!" />
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="size-7" aria-label={t("flow.menu")}>
+                <Ellipsis className="size-3.5!" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => void learn(flow.name)}>
+                <GraduationCap />
+                {t("flow.learn")}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => {
+                  setName(flow.name)
+                  setRenaming(true)
+                }}
+              >
+                <Pencil />
+                {t("flow.rename")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
 
       <Dialog open={renaming} onOpenChange={setRenaming}>
         <DialogContent>
@@ -397,6 +431,9 @@ function FlowMenu({ flow }: { flow: Flow }) {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ContextDialog flow={flow.name} open={contextOpen} onOpenChange={setContextOpen} />
+      <ImportAIDialog flow={flow.name} open={importing} onOpenChange={setImporting} />
     </>
   )
 }

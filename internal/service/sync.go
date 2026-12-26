@@ -164,6 +164,11 @@ func (s *Service) CopyText(text string) error {
 	return s.opts.Clipboard.WriteText(text)
 }
 
+// ReadClipboard returns plain text from the clipboard.
+func (s *Service) ReadClipboard() (string, error) {
+	return s.opts.Clipboard.ReadText()
+}
+
 // LearnRequest configures absorbing a PAD Designer clipboard payload.
 type LearnRequest struct {
 	Flow         string

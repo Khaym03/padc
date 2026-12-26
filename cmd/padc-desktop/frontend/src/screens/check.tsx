@@ -1,6 +1,8 @@
-import { CircleX, ClipboardCopy, TriangleAlert } from "lucide-react"
+import { CircleX, ClipboardCopy, ClipboardPaste, TriangleAlert } from "lucide-react"
+import { useState } from "react"
 import { toast } from "sonner"
 
+import { ImportAIDialog } from "@/components/import-ai-dialog"
 import { Button } from "@/components/ui/button"
 import { api, errorText, type Diagnostic } from "@/lib/api"
 import { problemsText, useT } from "@/lib/i18n"
@@ -8,6 +10,7 @@ import { currentFlow, useData, useUI } from "@/lib/stores"
 
 export function CheckScreen() {
   const t = useT()
+  const [importing, setImporting] = useState(false)
   const flow = currentFlow(
     useData((s) => s.snapshot.flows),
     useUI((s) => s.flow),
@@ -25,7 +28,11 @@ export function CheckScreen() {
       const where = [d.file || d.unit, d.line].filter(Boolean).join(":")
       return `- [${d.severity}] ${where} (${d.layer}/${d.rule}) ${d.message}${d.suggestion ? ` -> ${d.suggestion}` : ""}`
     })
-    api.copyText(`padc check ${flow.name}\n${lines.join("\n")}`).then(
+    api
+      .copyText(
+        `padc check ${flow.name}\n${lines.join("\n")}\n\nReturn each fixed file in full inside a fenced code block with file="<path>" (for example: \`\`\`robin file="subflows/Name.robin").`,
+      )
+      .then(
       () => toast.success(t("check.copied")),
       (err) => toast.error(t("error.copy"), { description: errorText(err) }),
     )
@@ -41,10 +48,16 @@ export function CheckScreen() {
               : problemsText(t, flow.errors, flow.warnings)}
           </h1>
           {flow.diagnostics.length > 0 && (
-            <Button variant="secondary" size="sm" onClick={copyForAI}>
-              <ClipboardCopy className="size-3.5!" />
-              {t("check.copy")}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" size="sm" onClick={copyForAI}>
+                <ClipboardCopy className="size-3.5!" />
+                {t("check.copy")}
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setImporting(true)}>
+                <ClipboardPaste className="size-3.5!" />
+                {t("check.importAI")}
+              </Button>
+            </div>
           )}
         </header>
         {[...groups].map(([unit, list]) => (
@@ -72,6 +85,7 @@ export function CheckScreen() {
           </section>
         ))}
       </div>
+      <ImportAIDialog flow={flow.name} open={importing} onOpenChange={setImporting} />
     </div>
   )
 }

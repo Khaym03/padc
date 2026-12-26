@@ -113,6 +113,25 @@ export interface CopyResult {
   stubbed: number
 }
 
+export interface AIFilePreview {
+  path: string
+  action: "create" | "update" | "unchanged"
+  lines: number
+}
+
+export interface AIApplyPreview {
+  flow: string
+  files: AIFilePreview[]
+}
+
+export interface AIApplyResult {
+  flow: string
+  created: number
+  updated: number
+  unchanged: number
+  files: string[]
+}
+
 export interface LearnReport {
   connections_learned: number
   screens_added: number
@@ -151,7 +170,12 @@ export const api = {
   copyField: (key: string, field: number, bootstrap: boolean) => call<CopyResult>("CopyField", key, field, bootstrap),
   code: (key: string) => call<string>("Code", key),
   learn: (flow: string) => call<LearnReport>("Learn", flow),
-  copyContext: (flow: string) => call<void>("CopyContext", flow),
+  flowModules: (flow: string) => call<string[]>("FlowModules", flow),
+  copyContext: (flow: string, modules: string[]) => call<void>("CopyContext", flow, modules),
+  saveContext: (flow: string, title: string, modules: string[]) => call<string>("SaveContext", flow, title, modules),
+  clipboardText: () => call<string>("ClipboardText"),
+  previewAIResponse: (flow: string, text: string) => call<AIApplyPreview>("PreviewAIResponse", flow, text),
+  applyAIResponse: (flow: string, text: string) => call<AIApplyResult>("ApplyAIResponse", flow, text),
   copyText: (text: string) => call<void>("CopyText", text),
   kbModules: () => call<{ name: string; action_count: number }[]>("KBModules"),
   kbSearch: (query: string, module: string) => call<{ results: KBHit[] | null }>("KBSearch", query, module),

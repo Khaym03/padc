@@ -33,6 +33,7 @@ func (c *clipboard) WriteText(text string) error { c.text = text; return nil }
 type noHost struct{}
 
 func (noHost) PickFolder(string, string) (string, error) { return "", nil }
+func (noHost) SaveFile(string, string) (string, error)   { return "", nil }
 func (noHost) OpenURL(string) error                      { return nil }
 func (noHost) OpenFolder(string) error                   { return nil }
 
@@ -407,5 +408,43 @@ func TestStartCallsOnStart(t *testing.T) {
 	f.api.Start()
 	if called != 1 {
 		t.Fatalf("OnStart called %d times, want 1", called)
+	}
+}
+
+func TestPreviewAndApplyAIResponse(t *testing.T) {
+	f := newFixture(t)
+	f.savePAD(ordersID, "Orders", script)
+	f.api.Refresh()
+	if _, err := f.api.AddFlow(ordersID, ""); err != nil {
+		t.Fatal(err)
+	}
+	resp := "```robin file=\"subflows/NewFromAI.robin\"\nSET X TO 42\n```\n"
+	prev, err := f.api.PreviewAIResponse("Orders", resp)
+	if err != nil {
+		t.Fatalf("PreviewAIResponse: %v", err)
+	}
+	if len(prev.Files) != 1 || prev.Files[0].Action != "create" {
+		t.Fatalf("unexpected preview: %+v", prev)
+	}
+	res, err := f.api.ApplyAIResponse("Orders", resp)
+	if err != nil {
+		t.Fatalf("ApplyAIResponse: %v", err)
+	}
+	if res.Created != 1 {
+		t.Fatalf("unexpected apply result: %+v", res)
+	}
+	found := false
+	for _, fl := range f.api.engine.current().Flows {
+		if fl.Name != "Orders" {
+			continue
+		}
+		for _, s := range fl.Steps {
+			if s.Name == "NewFromAI" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected refreshed snapshot to contain NewFromAI step")
 	}
 }
