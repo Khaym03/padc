@@ -81,6 +81,8 @@ type ExportRequest struct {
 	OutDir string
 	Clean  bool
 	Force  bool
+
+	ForceUnits []string // Units whose local edits are replaced by PAD's version; needs a Flow.
 }
 
 // ExportReport aggregates the outcome of exporting one or more flows.
@@ -108,10 +110,15 @@ func (s *Service) Export(req ExportRequest) (ExportReport, error) {
 		return ExportReport{}, fmt.Errorf("no local PAD flows found in %s", strings.Join(dirs, ", "))
 	}
 
+	if len(req.ForceUnits) > 0 && len(snaps) != 1 {
+		return ExportReport{}, fmt.Errorf("replacing single units needs exactly one flow, %q matched %d", req.Flow, len(snaps))
+	}
+
 	results, err := exporter.ExportAll(snaps, exporter.Options{
-		OutDir: outDir,
-		Clean:  req.Clean,
-		Force:  req.Force,
+		OutDir:     outDir,
+		Clean:      req.Clean,
+		Force:      req.Force,
+		ForceUnits: req.ForceUnits,
 	})
 	if err != nil {
 		return ExportReport{}, err

@@ -24,6 +24,10 @@ type Options struct {
 	OutDir string
 	Clean  bool // Remove stale subflow .robin files that no longer exist in the flow
 	Force  bool // Rewrite files even if content is identical
+
+	// ForceUnits lists units (relative paths such as "subflows/Save.robin") whose local edits are
+	// replaced by PAD's version, leaving every other locally edited unit protected.
+	ForceUnits []string
 }
 
 // FlowResult summarizes the export outcome for a single flow.
@@ -61,11 +65,13 @@ func LoadSyncState(flowDir string) SyncState {
 	return st
 }
 
-// HashContent computes the canonical SHA-256 hex digest of normalized LF content.
+// HashContent computes the canonical SHA-256 hex digest of a Robin unit, ignoring line-ending style
+// and blank lines at either edge: editors disagree on the final newline and PAD drops those lines.
+// Exported units are already canonical, so hashes stored in existing sync-state.json files stay valid.
 func HashContent(data []byte) string {
 	norm := strings.ReplaceAll(string(data), "\r\n", "\n")
 	norm = strings.ReplaceAll(norm, "\r", "\n")
-	sum := sha256.Sum256([]byte(norm))
+	sum := sha256.Sum256([]byte(robin.TrimBlankEdges(norm)))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -235,10 +241,11 @@ func exportOne(snap workspace.FlowSnapshot, flowDir string, opts Options) (FlowR
 	}
 
 	// writeProtectedUnit writes Main.robin or subflows/*.robin while refusing to silently clobber
-	// local edits (unless opts.Force is set).
+	// local edits (unless opts.Force or opts.ForceUnits asks for it).
 	writeProtectedUnit := func(relKey, path string, data []byte) error {
 		newHash := HashContent(data)
-		if !opts.Force {
+		forced := opts.Force || slices.ContainsFunc(opts.ForceUnits, func(u string) bool { return strings.EqualFold(u, relKey) })
+		if !forced {
 			if existing, err := os.ReadFile(path); err == nil {
 				diskHash := HashContent(existing)
 				if diskHash == newHash {

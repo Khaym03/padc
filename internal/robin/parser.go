@@ -471,6 +471,12 @@ func dedentSubflowBody(lines []string, startsInString []bool) string {
 	return trimBlankEdgeLines(out)
 }
 
+// TrimBlankEdges drops blank lines at both edges of s and ends it with a single newline,
+// which is the form Parse returns for Main and subflow bodies.
+func TrimBlankEdges(s string) string {
+	return trimBlankEdgeLines(strings.Split(s, "\n"))
+}
+
 func trimBlankEdgeLines(lines []string) string {
 	start := 0
 	for start < len(lines) && strings.TrimSpace(lines[start]) == "" {
