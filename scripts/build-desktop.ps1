@@ -42,8 +42,8 @@ function Invoke-CodeSign {
 
 if (-not (Test-Path $CliExe)) { throw "'$CliExe' was not found. Run scripts\build-msi.ps1 first." }
 
-$MakeNsis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
-if (-not $MakeNsis) { $MakeNsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
+$MakeNsisCmd = Get-Command makensis -ErrorAction SilentlyContinue
+$MakeNsis = if ($MakeNsisCmd) { $MakeNsisCmd.Source } else { "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
 if (-not (Test-Path $MakeNsis)) { throw "NSIS was not found. Install it with: choco install nsis" }
 
 Push-Location $RepoRoot
@@ -82,7 +82,7 @@ try {
         Import-Module (Join-Path $PSHOME "Modules\Microsoft.PowerShell.Security")
     }
     $sig = Get-AuthenticodeSignature $WebView2Setup
-    if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") {
+    if ($sig.Status -ne "Valid" -or -not $sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") {
         throw "The WebView2 installer that was downloaded is not signed by Microsoft."
     }
     & $MakeNsis /V2 "/DVERSION=$Version" "/DAPP_EXE=$AppExe" "/DWEBVIEW2_SETUP=$WebView2Setup" "/DOUTPUT=$InstallerExe" packaging\windows\desktop\installer.nsi
