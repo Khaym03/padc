@@ -137,6 +137,11 @@ func (s *Service) searchDirs() ([]string, error) {
 	return dirs, nil
 }
 
+// PADDirs returns the local PAD directories this service reads flows from.
+func (s *Service) PADDirs() ([]string, error) {
+	return s.searchDirs()
+}
+
 func (s *Service) discoverFiltered(outDirHint, filter string) ([]workspace.FlowSnapshot, error) {
 	dirs, err := s.searchDirs()
 	if err != nil {

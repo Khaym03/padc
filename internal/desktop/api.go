@@ -1,0 +1,274 @@
+package desktop
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/Khaym03/padc/internal/clisetup"
+	"github.com/Khaym03/padc/internal/config"
+	"github.com/Khaym03/padc/internal/kb"
+	"github.com/Khaym03/padc/internal/service"
+	"github.com/Khaym03/padc/internal/steps"
+)
+
+// API holds the methods the UI can call. Every exported method is reachable from the frontend, so
+// anything that is not meant for it stays unexported or lives outside this type.
+type API struct {
+	engine  *engine
+	updates *Updates
+	host    Host
+}
+
+// Host is what the window toolkit provides.
+type Host interface {
+	PickFolder(title, start string) (string, error)
+	OpenURL(url string) error
+	OpenFolder(path string) error
+}
+
+// New creates the backend. updates must come from NewUpdates.
+func New(opts Options, host Host, updates *Updates) (*API, error) {
+	e, err := newEngine(opts)
+	if err != nil {
+		return nil, err
+	}
+	updates.bind(e)
+	return &API{engine: e, updates: updates, host: host}, nil
+}
+
+// Run keeps the state and the updates going until ctx ends.
+func Run(ctx context.Context, a *API) {
+	go a.updates.run(ctx)
+	a.engine.run(ctx)
+}
+
+// Bootstrap is everything the UI needs when it opens.
+type Bootstrap struct {
+	CLI         clisetup.Status    `json:"cli"`
+	Version     string             `json:"version"`
+	Preferences config.Preferences `json:"preferences"`
+	Snapshot    Snapshot           `json:"snapshot"`
+	Update      UpdateStatus       `json:"update"`
+}
+
+// Start returns the state to draw first; later changes arrive as events.
+func (a *API) Start() Bootstrap {
+	return Bootstrap{
+		CLI:         a.cliStatus(),
+		Version:     a.updates.current,
+		Preferences: a.engine.preferences(),
+		Snapshot:    a.engine.current(),
+		Update:      a.updates.Status(),
+	}
+}
+
+func (a *API) cliStatus() clisetup.Status {
+	exe, err := os.Executable()
+	if err != nil {
+		return clisetup.Status{}
+	}
+	return clisetup.Inspect(filepath.Dir(exe))
+}
+
+// SavePreferences stores the choices made in the wizard or in Settings.
+func (a *API) SavePreferences(p config.Preferences) error {
+	err := a.engine.updatePreferences(func(cur *config.Preferences) {
+		p.UpdateAttempt = cur.UpdateAttempt // Not part of the UI.
+		*cur = p
+	})
+	if err == nil {
+		a.engine.refresh()
+	}
+	return err
+}
+
+// PickFlowsDir lets the user choose the flows folder. It returns "" when they cancel.
+func (a *API) PickFlowsDir(title string) (string, error) {
+	dir, err := a.host.PickFolder(title, a.engine.current().FlowsDir)
+	if err != nil || dir == "" {
+		return "", err
+	}
+	return dir, a.engine.setFlowsDir(dir)
+}
+
+// OpenFlowFolder shows a flow's folder in the file explorer.
+func (a *API) OpenFlowFolder(flow string) error {
+	for _, f := range a.engine.current().Flows {
+		if f.Name == flow {
+			return a.host.OpenFolder(f.Dir)
+		}
+	}
+	return errors.New("flow not found")
+}
+
+// AddFlow starts following a flow found in PAD. name replaces PAD's own when it is not empty.
+func (a *API) AddFlow(id, name string) (string, error) {
+	snap := a.engine.current()
+	svc := a.engine.service()
+	var found *DetectedFlow
+	for i := range snap.Detected {
+		if strings.EqualFold(snap.Detected[i].ID, id) {
+			found = &snap.Detected[i]
+		}
+	}
+	if found == nil {
+		return "", errors.New("PAD no longer has this flow in its cache; open it again in PAD")
+	}
+	want := strings.TrimSpace(name)
+	if want == "" {
+		want = found.Name
+	}
+	want = uniqueFlowName(snap.FlowsDir, want, found.ID)
+	if want != found.Name {
+		if _, err := svc.SetAlias(service.AliasSetRequest{GUID: found.ID, Name: want}); err != nil {
+			return "", err
+		}
+	}
+	rep, err := svc.Export(service.ExportRequest{Flow: found.ID})
+	if err != nil {
+		return "", err
+	}
+	a.engine.refresh()
+	return filepath.Base(rep.Flows[0].Dir), nil
+}
+
+// RenameFlow changes the flow's name and folder, returning the new folder name.
+func (a *API) RenameFlow(flow, name string) (string, error) {
+	rep, err := a.engine.service().RenameFlow(service.RenameFlowRequest{Flow: flow, NewName: name})
+	if err != nil {
+		return "", err
+	}
+	a.engine.refresh()
+	return rep.FolderName, nil
+}
+
+// Refresh re-reads PAD and the flows folder on demand.
+func (a *API) Refresh() { a.engine.refresh() }
+
+// UsePAD resolves a conflict by replacing the local version of a step with PAD's.
+func (a *API) UsePAD(key string) error {
+	s, err := a.engine.step(key)
+	if err != nil {
+		return err
+	}
+	if !s.HasCode {
+		return errors.New("this step has no code")
+	}
+	if _, err := a.engine.service().Export(service.ExportRequest{Flow: s.Unit.FlowID, ForceUnits: []string{s.Unit.RelPath}}); err != nil {
+		return err
+	}
+	a.engine.refresh()
+	return nil
+}
+
+// CopyResult reports what happened with a copy.
+type CopyResult struct {
+	Next    int    `json:"next"`    // Field to continue with, or -1 when the step is fully copied.
+	Issues  string `json:"issues"`  // Validation findings; they never block copying.
+	Stubbed int    `json:"stubbed"` // Lines commented out by bootstrap mode.
+}
+
+// CopyField copies one value of a step. bootstrap comments out lines that use UI elements PAD does
+// not have yet, so the rest can be pasted.
+func (a *API) CopyField(key string, field int, bootstrap bool) (CopyResult, error) {
+	s, err := a.engine.step(key)
+	if err != nil {
+		return CopyResult{}, err
+	}
+	if field < 0 || field >= len(s.Fields) {
+		return CopyResult{}, errors.New("this value no longer exists")
+	}
+	res := CopyResult{Next: -1}
+	svc := a.engine.service()
+	if f := s.Fields[field]; f.Code {
+		rep, err := svc.Clip(service.ClipRequest{Flow: s.Unit.FlowName, Unit: s.Unit.UnitName, Bootstrap: bootstrap})
+		if err != nil {
+			return CopyResult{}, err
+		}
+		res.Issues = rep.Units[0].Result.IssueSummary()
+		res.Stubbed = len(rep.Units[0].Result.StubbedLines)
+	} else if err := svc.CopyText(f.Value); err != nil {
+		return CopyResult{}, err
+	}
+	if s.Fields[field].Ref {
+		res.Next = field
+		return res, nil
+	}
+	if next := s.NextField(field); next != field {
+		res.Next = next
+		return res, nil
+	}
+	a.engine.markCopied(s)
+	return res, nil
+}
+
+// Code returns the Robin code of a step for the preview.
+func (a *API) Code(key string) (string, error) {
+	s, err := a.engine.step(key)
+	if err != nil || !s.HasCode {
+		return "", err
+	}
+	raw, err := os.ReadFile(codePath(s))
+	return string(raw), err
+}
+
+func codePath(s steps.Step) string {
+	return filepath.Join(s.Unit.FlowDir, filepath.FromSlash(s.Unit.RelPath))
+}
+
+// Learn reads what was copied in PAD and stores its connections and UI elements. flow may be empty.
+func (a *API) Learn(flow string) (service.LearnReport, error) {
+	rep, err := a.engine.service().Learn(service.LearnRequest{Flow: flow})
+	if err == nil {
+		a.engine.refresh()
+	}
+	return rep, err
+}
+
+// CopyContext copies the context pack that explains the flow to an AI.
+func (a *API) CopyContext(flow string) error {
+	_, err := a.engine.service().BuildContext(service.ContextRequest{Flow: flow, Copy: true})
+	return err
+}
+
+// CopyText copies plain text.
+func (a *API) CopyText(text string) error { return a.engine.service().CopyText(text) }
+
+// KBModules lists the modules of the action knowledge base.
+func (a *API) KBModules() ([]kb.ModuleSummary, error) { return a.engine.service().KBModules() }
+
+// KBSearch finds actions by text and, optionally, module.
+func (a *API) KBSearch(query, module string) (service.KBSearchReport, error) {
+	return a.engine.service().KBSearch(service.KBSearchRequest{Query: query, Module: module, Limit: 60})
+}
+
+// KBShow returns one action.
+func (a *API) KBShow(id string) (*kb.Action, error) { return a.engine.service().KBShow(id) }
+
+// KBUpdate downloads the latest action knowledge base and starts using it.
+func (a *API) KBUpdate(ctx context.Context) (kb.UpdateResult, error) {
+	res, err := a.engine.service().KBUpdate(ctx, service.KBUpdateRequest{})
+	if err != nil {
+		return res, err
+	}
+	a.engine.mu.Lock()
+	a.engine.rebuildService() // The service loads the knowledge base once.
+	a.engine.mu.Unlock()
+	a.engine.refresh()
+	return res, nil
+}
+
+// CheckForUpdates looks for a new version now, retrying one that failed before.
+func (a *API) CheckForUpdates(ctx context.Context) UpdateStatus {
+	a.updates.check(ctx, true)
+	return a.updates.Status()
+}
+
+// RestartToUpdate installs the downloaded version and reopens the app.
+func (a *API) RestartToUpdate(ctx context.Context) error { return a.updates.restart(ctx) }
+
+// OpenReleases opens the downloads page.
+func (a *API) OpenReleases() error { return a.host.OpenURL(ReleasesURL) }

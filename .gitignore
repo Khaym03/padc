@@ -14,3 +14,9 @@ coverage.out
 *.log
 packaging/windows/bin/
 packaging/windows/obj/
+
+# Desktop app
+node_modules/
+cmd/padc-desktop/frontend/dist/*
+!cmd/padc-desktop/frontend/dist/.gitkeep
+cmd/padc-desktop/embedded/

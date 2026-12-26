@@ -41,6 +41,8 @@ type FlowListItem struct {
 	Lines        int    `json:"lines"`
 	ScriptSource string `json:"script_source"`
 	ModTime      string `json:"mod_time"`
+
+	Stamp string `json:"-"` // Changes whenever PAD saves the flow, with finer resolution than ModTime.
 }
 
 // List discovers locally cached PAD flows across Console\Workspace and PADDebuggerTemp.
@@ -66,6 +68,7 @@ func (s *Service) List(req ListRequest) ([]FlowListItem, error) {
 			Lines:        countLines(parsed.Raw),
 			ScriptSource: snap.ScriptSource,
 			ModTime:      snap.ModTime.UTC().Format(time.RFC3339),
+			Stamp:        fmt.Sprintf("%d/%s", snap.ModTime.UnixNano(), snap.HashDir),
 		}
 		if snap.PData != nil {
 			item.ETag = snap.PData.ETag
