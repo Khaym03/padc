@@ -151,7 +151,10 @@ func Save(path string, cfg Config) error {
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("validate config: %w", err)
 	}
+	return writeTOMLAtomic(path, cfg)
+}
 
+func writeTOMLAtomic(path string, v any) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create config directory %q: %w", dir, err)
@@ -169,7 +172,7 @@ func Save(path string, cfg Config) error {
 		}
 	}()
 
-	if err := toml.NewEncoder(tmp).Encode(cfg); err != nil {
+	if err := toml.NewEncoder(tmp).Encode(v); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("encode config: %w", err)
 	}

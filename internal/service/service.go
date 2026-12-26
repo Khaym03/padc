@@ -56,6 +56,7 @@ type Options struct {
 	KBCacheDir            string
 	KBBaseURL             string
 	Clipboard             Clipboard
+	SubflowScope          string // Scope suggested for new subflows; defaults to config.ScopeGlobal
 }
 
 // DefaultOptions returns standard Options pointing at the local PAD directories and %USERPROFILE%\.padc.
@@ -101,6 +102,9 @@ func New(opts Options) *Service {
 	if opts.Clipboard == nil {
 		opts.Clipboard = nativeClipboard{}
 	}
+	if opts.SubflowScope == "" {
+		opts.SubflowScope = config.ScopeGlobal
+	}
 	return &Service{opts: opts}
 }
 
@@ -131,6 +135,11 @@ func (s *Service) searchDirs() ([]string, error) {
 		dirs = append(dirs, workspace.DefaultDebuggerTempDir())
 	}
 	return dirs, nil
+}
+
+// PADDirs returns the local PAD directories this service reads flows from.
+func (s *Service) PADDirs() ([]string, error) {
+	return s.searchDirs()
 }
 
 func (s *Service) discoverFiltered(outDirHint, filter string) ([]workspace.FlowSnapshot, error) {

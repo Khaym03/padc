@@ -2,6 +2,7 @@ package watcher
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -111,5 +112,25 @@ func TestWatchMultiHandlesMultipleRootsAndCleanCancel(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatalf("WatchMulti did not exit promptly after cancel")
+	}
+}
+
+func TestWatchMultiKeepsReportingChanges(t *testing.T) {
+	root := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	changes := make(chan struct{}, 10)
+	go func() { _ = WatchMulti(ctx, []string{root}, 60*time.Millisecond, func() { changes <- struct{}{} }) }()
+	time.Sleep(150 * time.Millisecond)
+
+	for i := range 3 {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("f%d", i)), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-changes:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("change %d was not reported", i+1)
+		}
 	}
 }

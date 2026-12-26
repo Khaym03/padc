@@ -27,6 +27,23 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: cmd/padc-desktop/frontend/package-lock.json
+
+      - name: Test and build the desktop frontend
+        shell: pwsh
+        working-directory: cmd/padc-desktop/frontend
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build
+
       - name: Check formatting (gofmt)
         shell: pwsh
         run: |
@@ -90,6 +107,18 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: cmd/padc-desktop/frontend/package-lock.json
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+
       - name: Install go-winres
         shell: pwsh
         run: go install github.com/tc-hib/go-winres@latest
@@ -127,6 +156,8 @@ jobs:
             $buildParams.SignCertThumbprint = "${{ steps.cert.outputs.thumbprint }}"
           }
           & .\scripts\build-msi.ps1 @buildParams
+          $buildParams.Remove("Arch")
+          & .\scripts\build-desktop.ps1 @buildParams
 
       - name: Clean up signing certificate from runner store
         if: ${{ always() && steps.cert.outputs.thumbprint != '' }}
@@ -141,6 +172,8 @@ jobs:
           path: |
             build/padc-${{ steps.version.outputs.value }}-${{ matrix.arch }}.msi
             build/padc-${{ steps.version.outputs.value }}-windows-${{ matrix.goarch }}.exe
+            build/padc-desktop-${{ steps.version.outputs.value }}-windows-${{ matrix.goarch }}.exe
+            build/padc-desktop-${{ steps.version.outputs.value }}-windows-${{ matrix.goarch }}-installer.exe
           if-no-files-found: error
 
   release:

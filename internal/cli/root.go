@@ -49,6 +49,11 @@ func (o *Options) newService(ov serviceOverrides) (*service.Service, error) {
 	}
 
 	sopts := service.DefaultOptions()
+	if prefsPath, err := config.PreferencesPath(); err == nil {
+		if prefs, err := config.LoadPreferences(prefsPath); err == nil {
+			sopts.SubflowScope = prefs.SubflowScope
+		}
+	}
 	if strings.TrimSpace(ov.outDir) != "" {
 		sopts.FlowsDir = ov.outDir
 	} else if strings.TrimSpace(cfg.FlowsDir) != "" {

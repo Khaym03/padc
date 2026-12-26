@@ -397,3 +397,11 @@ func TestFlowsViewPendingFilterHidesFinishedWork(t *testing.T) {
 		t.Fatalf("expected all 5 steps, got %d", fv.RowCount())
 	}
 }
+
+func stepNames(all []Step) []string {
+	names := make([]string, len(all))
+	for i, s := range all {
+		names[i] = s.Name
+	}
+	return names
+}

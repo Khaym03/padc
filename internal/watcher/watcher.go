@@ -66,7 +66,6 @@ func WatchMulti(ctx context.Context, roots []string, debounce time.Duration, onC
 			case <-triggerCh:
 				if timer == nil {
 					timer = time.NewTimer(debounce)
-					timerC = timer.C
 				} else {
 					if !timer.Stop() {
 						select {
@@ -76,6 +75,7 @@ func WatchMulti(ctx context.Context, roots []string, debounce time.Duration, onC
 					}
 					timer.Reset(debounce)
 				}
+				timerC = timer.C // It was cleared when the previous change was reported.
 			case <-timerC:
 				timerC = nil
 				if ctx.Err() == nil {

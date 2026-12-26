@@ -14,6 +14,7 @@ type ContextInput struct {
 	FlowName        string
 	FlowID          string
 	SummaryMarkdown string
+	SubflowScope    string // "global" or "local"; adds the matching rule for new subflows.
 }
 
 // ContextPack holds the rendered AI Context Pack and metadata.
@@ -132,6 +133,13 @@ func (idx *Index) BuildContext(in ContextInput) ContextPack {
 		b.WriteString("## Template-Filler Rules\n\n")
 		b.WriteString(prompt)
 		b.WriteString("\n\n")
+	}
+
+	switch in.SubflowScope {
+	case "global":
+		b.WriteString("## Subflow Scope\n\nThe user prefers **global** subflows. New subflows take no input or output parameters: they share the flow's variables, so keep every variable name unique. Do not change the scope of existing subflows unless asked.\n\n")
+	case "local":
+		b.WriteString("## Subflow Scope\n\nThe user prefers **local** subflows. List the input and output parameters of every new subflow so they can be created in PAD. Do not change the scope of existing subflows unless asked.\n\n")
 	}
 
 	if summary := strings.TrimSpace(in.SummaryMarkdown); summary != "" {

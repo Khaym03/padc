@@ -19,6 +19,7 @@ import (
 	"github.com/Khaym03/padc/internal/config"
 	"github.com/Khaym03/padc/internal/kb"
 	"github.com/Khaym03/padc/internal/service"
+	"github.com/Khaym03/padc/internal/steps"
 	"github.com/Khaym03/padc/internal/tui/keymap"
 	"github.com/Khaym03/padc/internal/tui/overlay"
 	"github.com/Khaym03/padc/internal/tui/theme"
@@ -740,7 +741,7 @@ func (a *App) yankCmd(bootstrap bool) tea.Cmd {
 		return a.clipUnitCmd(s.Unit, true)
 	case s.HasCode:
 		return a.clipStepCmd(s, 0, false)
-	case s.Kind == views.StepVariable && !bootstrap && a.tab == TabFlows:
+	case s.Kind == steps.KindVariable && !bootstrap && a.tab == TabFlows:
 		return a.copyTextCmd(s.Name, "name", s.Name)
 	}
 	a.setFlash(flashInfo, s.Name+" has no code to copy")

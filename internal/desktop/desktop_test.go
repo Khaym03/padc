@@ -1,0 +1,411 @@
+package desktop
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/updater"
+	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
+
+	"github.com/Khaym03/padc/internal/config"
+	"github.com/Khaym03/padc/internal/service"
+)
+
+const (
+	ordersID = "11111111-2222-3333-4444-555555555555"
+	otherID  = "99999999-2222-3333-4444-555555555555"
+	script   = "CALL Save\nFUNCTION Save GLOBAL\n    SET A TO 1\nEND FUNCTION\n"
+)
+
+type clipboard struct{ text string }
+
+func (c *clipboard) ReadText() (string, error)   { return c.text, nil }
+func (c *clipboard) WriteText(text string) error { c.text = text; return nil }
+
+type noHost struct{}
+
+func (noHost) PickFolder(string, string) (string, error) { return "", nil }
+func (noHost) OpenURL(string) error                      { return nil }
+func (noHost) OpenFolder(string) error                   { return nil }
+
+type fixture struct {
+	t      *testing.T
+	api    *API
+	padDir string
+	clip   *clipboard
+
+	mu     sync.Mutex
+	events []Snapshot
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	root := t.TempDir()
+	f := &fixture{t: t, padDir: filepath.Join(root, "pad"), clip: &clipboard{}}
+	cfg := config.Default()
+	cfg.FlowsDir = filepath.Join(root, "flows")
+	cfgPath := filepath.Join(root, "config.toml")
+	if err := config.Save(cfgPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	api, err := New(Options{
+		ConfigPath:      cfgPath,
+		PreferencesPath: filepath.Join(root, "preferences.toml"),
+		Service: service.Options{
+			WorkspaceDirs:         []string{f.padDir},
+			GlobalNamesPath:       filepath.Join(root, "names.json"),
+			GlobalConnectionsPath: filepath.Join(root, "conns.json"),
+			Clipboard:             f.clip,
+		},
+		Emit: func(name string, data any) {
+			if snap, ok := data.(Snapshot); ok {
+				f.mu.Lock()
+				f.events = append(f.events, snap)
+				f.mu.Unlock()
+			}
+		},
+	}, noHost{}, NewUpdates(nil, "dev"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.api = api
+	return f
+}
+
+func (f *fixture) savePAD(id, name, script string) {
+	f.t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"FlowId": id, "FlowName": name, "SerializedProject": map[string]any{"Script": script},
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	dir := filepath.Join(f.padDir, id, "hash")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pData"), []byte(base64.StdEncoding.EncodeToString(raw)), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fixture) step(name string) Step {
+	f.t.Helper()
+	for _, fl := range f.api.Start().Snapshot.Flows {
+		for _, s := range fl.Steps {
+			if s.Name == name {
+				return s
+			}
+		}
+	}
+	f.t.Fatalf("step %q not found in %+v", name, f.api.Start().Snapshot)
+	return Step{}
+}
+
+func (f *fixture) edit(rel, code string) {
+	f.t.Helper()
+	dir := f.api.Start().Snapshot.Flows[0].Dir
+	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(rel)), []byte(code), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+	f.api.Refresh()
+}
+
+func (f *fixture) copyAll(s Step) {
+	f.t.Helper()
+	for i := s.Start; i >= 0; {
+		res, err := f.api.CopyField(s.Key, i, false)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		i = res.Next
+	}
+}
+
+func TestStepLifecycle(t *testing.T) {
+	f := newFixture(t)
+	f.savePAD(ordersID, "Orders", script)
+	f.api.Refresh()
+
+	snap := f.api.Start().Snapshot
+	if len(snap.Flows) != 0 || len(snap.Detected) != 1 || snap.Detected[0].Added {
+		t.Fatalf("a detected flow must wait for the user to add it: %+v", snap)
+	}
+	if _, err := f.api.AddFlow(ordersID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.step("Save"); s.Pending || s.State != service.StateSynced {
+		t.Fatalf("just added: %+v", s)
+	}
+
+	f.edit("subflows/Save.robin", "SET A TO 2")
+	if s := f.step("Save"); !s.Pending || s.Copied {
+		t.Fatalf("after the AI edit: %+v", s)
+	}
+
+	f.copyAll(f.step("Save"))
+	if s := f.step("Save"); !s.Pending || !s.Copied || !strings.Contains(f.clip.text, "SET A TO 2") {
+		t.Fatalf("after copying: %+v, clipboard %q", s, f.clip.text)
+	}
+
+	f.edit("subflows/Save.robin", "SET A TO 3\n")
+	if s := f.step("Save"); s.Copied {
+		t.Fatal("the AI changed the code after it was copied, but the step still says copied")
+	}
+
+	f.copyAll(f.step("Save"))
+	f.savePAD(ordersID, "Orders", strings.Replace(script, "SET A TO 1", "SET A TO 3", 1))
+	f.api.Refresh()
+	if s := f.step("Save"); s.Pending || s.Copied || s.State != service.StateSynced {
+		t.Fatalf("after pasting and saving in PAD: %+v", s)
+	}
+}
+
+func TestPADChangesArriveWithoutTouchingLocalEdits(t *testing.T) {
+	f := newFixture(t)
+	f.savePAD(ordersID, "Orders", script)
+	f.api.Refresh()
+	if _, err := f.api.AddFlow(ordersID, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	f.savePAD(ordersID, "Orders", strings.Replace(script, "SET A TO 1", "SET A TO 5", 1))
+	f.api.Refresh()
+	if code, err := f.api.Code(f.step("Save").Key); err != nil || code != "SET A TO 5\n" {
+		t.Fatalf("PAD's change did not arrive: %q, %v", code, err)
+	}
+
+	f.edit("subflows/Save.robin", "SET Mine TO 1\n")
+	f.savePAD(ordersID, "Orders", strings.Replace(script, "SET A TO 1", "SET A TO 6", 1))
+	f.api.Refresh()
+	s := f.step("Save")
+	if code, _ := f.api.Code(s.Key); s.State != service.StateConflict || code != "SET Mine TO 1\n" {
+		t.Fatalf("local edit lost or conflict missed: %s %q", s.State, code)
+	}
+	if err := f.api.UsePAD(s.Key); err != nil {
+		t.Fatal(err)
+	}
+	s = f.step("Save")
+	if code, _ := f.api.Code(s.Key); s.State != service.StateSynced || code != "SET A TO 6\n" {
+		t.Fatalf("after choosing PAD: %s %q", s.State, code)
+	}
+}
+
+func TestFlowsWithTheSameNameDoNotShareAFolder(t *testing.T) {
+	f := newFixture(t)
+	f.savePAD(ordersID, "Orders", script)
+	f.savePAD(otherID, "Orders", script)
+	f.api.Refresh()
+	for _, id := range []string{ordersID, otherID} {
+		if _, err := f.api.AddFlow(id, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	flows := f.api.Start().Snapshot.Flows
+	if len(flows) != 2 || flows[0].Dir == flows[1].Dir || flows[0].ID == flows[1].ID {
+		t.Fatalf("flows = %+v", flows)
+	}
+}
+
+func TestRevisionOnlyGrowsWithRealChanges(t *testing.T) {
+	f := newFixture(t)
+	f.savePAD(ordersID, "Orders", script)
+	f.api.Refresh()
+	before := f.api.Start().Snapshot.Revision
+	f.api.Refresh()
+	f.api.Refresh()
+	if got := f.api.Start().Snapshot.Revision; got != before {
+		t.Errorf("revision went from %d to %d without changes", before, got)
+	}
+}
+
+func TestRunNoticesChangesOnItsOwn(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); Run(ctx, f.api) }()
+	defer func() { cancel(); <-done }()
+
+	waitFor := func(what string, ok func(Snapshot) bool) {
+		t.Helper()
+		for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			if ok(f.api.Start().Snapshot) {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for %s: %+v", what, f.api.Start().Snapshot)
+	}
+
+	// PAD's folder does not exist yet, as on a computer where PAD was never opened.
+	f.savePAD(ordersID, "Orders", script)
+	waitFor("the flow opened in PAD", func(s Snapshot) bool { return len(s.Detected) == 1 })
+	if _, err := f.api.AddFlow(ordersID, ""); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(f.api.Start().Snapshot.Flows[0].Dir, "Main.robin")
+	if err := os.WriteFile(path, []byte("CALL Save\nSET B TO 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("the AI's edit", func(s Snapshot) bool { return len(s.Flows) == 1 && s.Flows[0].Pending == 1 })
+}
+
+func TestPreferencesReachTheService(t *testing.T) {
+	f := newFixture(t)
+	p := f.api.Start().Preferences
+	if p.Onboarded || p.SubflowScope != config.ScopeGlobal {
+		t.Fatalf("defaults = %+v", p)
+	}
+	f.savePAD(ordersID, "Orders", script)
+	f.api.Refresh()
+	if _, err := f.api.AddFlow(ordersID, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.edit("subflows/Fresh.robin", "SET B TO 1\n")
+	if s := f.step("Fresh"); s.Scope != config.ScopeGlobal {
+		t.Errorf("new subflow is %q", s.Scope)
+	}
+	p.SubflowScope = config.ScopeLocal
+	if err := f.api.SavePreferences(p); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.step("Fresh"); s.Scope != config.ScopeLocal {
+		t.Errorf("after choosing local, the new subflow is %q", s.Scope)
+	}
+	if s := f.step("Save"); s.Scope != config.ScopeGlobal {
+		t.Errorf("the choice changed a subflow that PAD already has: %q", s.Scope)
+	}
+}
+
+type fakeUpdater struct {
+	release   *updater.Release
+	checkErr  error
+	downloads int
+	restarts  int
+}
+
+func (u *fakeUpdater) Check(context.Context) (*updater.Release, error) { return u.release, u.checkErr }
+func (u *fakeUpdater) DownloadAndInstall(context.Context) error        { u.downloads++; return nil }
+func (u *fakeUpdater) Restart(context.Context) error                   { u.restarts++; return nil }
+
+func withUpdates(t *testing.T, f *fixture, u Updater, version string) *API {
+	t.Helper()
+	api, err := New(f.api.engine.opts, noHost{}, NewUpdates(u, version))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return api
+}
+
+func TestUpdateDownloadsAndWaitsForTheUser(t *testing.T) {
+	f := newFixture(t)
+	u := &fakeUpdater{release: &updater.Release{Version: "0.5.0"}}
+	api := withUpdates(t, f, u, "v0.4.0")
+
+	if err := api.RestartToUpdate(t.Context()); err == nil {
+		t.Error("restarted with nothing downloaded")
+	}
+	api.updates.check(t.Context(), false)
+	if s := api.updates.Status(); s.State != UpdateReady || s.Version != "0.5.0" || u.restarts != 0 {
+		t.Fatalf("status = %+v, restarts = %d", s, u.restarts)
+	}
+	api.updates.check(t.Context(), false)
+	if u.downloads != 1 {
+		t.Errorf("downloaded %d times", u.downloads)
+	}
+	if err := api.RestartToUpdate(t.Context()); err != nil || u.restarts != 1 {
+		t.Fatalf("restart: %v, %d", err, u.restarts)
+	}
+
+	// Reopened still on the old version: the swap failed, so do not offer the same restart forever.
+	again := withUpdates(t, f, u, "v0.4.0")
+	again.updates.check(t.Context(), false)
+	if s := again.updates.Status(); s.State != UpdateFailed || u.downloads != 1 {
+		t.Fatalf("after a failed swap: %+v, downloads = %d", s, u.downloads)
+	}
+	if s := again.CheckForUpdates(t.Context()); s.State != UpdateReady {
+		t.Errorf("a manual retry gave %+v", s)
+	}
+
+	// Reopened on the new version: the note is cleared.
+	done := withUpdates(t, f, u, "v0.5.0")
+	if got := done.engine.preferences().UpdateAttempt; got != "" {
+		t.Errorf("attempt %q was kept after a successful update", got)
+	}
+}
+
+func TestUpdateIsQuietInTheBackground(t *testing.T) {
+	f := newFixture(t)
+	api := withUpdates(t, f, &fakeUpdater{checkErr: errors.New("offline")}, "0.4.0")
+	api.updates.check(t.Context(), false)
+	if s := api.updates.Status(); s.State != UpdateIdle {
+		t.Errorf("background check without internet shows %+v", s)
+	}
+	if s := api.CheckForUpdates(t.Context()); s.State != UpdateFailed {
+		t.Errorf("manual check without internet shows %+v", s)
+	}
+	for _, version := range []string{"dev", "v0.4.0-3-gabc123", "v0.4.0-dirty"} {
+		if s := NewUpdates(&fakeUpdater{}, version).Status(); s.State != UpdateDisabled {
+			t.Errorf("version %q is not a release but shows %+v", version, s)
+		}
+	}
+}
+
+func TestUpdateNeverPicksTheCLIOrTheInstaller(t *testing.T) {
+	req := updater.CheckRequest{Platform: "windows", Arch: "amd64"}
+	names := []string{
+		"checksums.txt",
+		"padc-0.5.0-windows-amd64.exe",
+		"padc-0.5.0-x64.msi",
+		"padc-desktop-0.5.0-windows-amd64-installer.exe",
+		"padc-desktop-0.5.0-windows-arm64.exe",
+	}
+	var assets []github.ReleaseAsset
+	for _, n := range names {
+		assets = append(assets, github.ReleaseAsset{Name: n})
+	}
+	if i := matchAppAsset(req, assets); i != -1 {
+		t.Fatalf("picked %q", names[i])
+	}
+	assets = append(assets, github.ReleaseAsset{Name: "padc-desktop-0.5.0-windows-amd64.exe"})
+	if i := matchAppAsset(req, assets); i != len(names) {
+		t.Fatalf("picked index %d, want the app", i)
+	}
+}
+
+type fixedSource struct {
+	updater.Provider
+	rel *updater.Release
+}
+
+func (s fixedSource) Check(context.Context, updater.CheckRequest) (*updater.Release, error) {
+	return s.rel, nil
+}
+
+func TestUpdateWithoutChecksumIsRejected(t *testing.T) {
+	rel := &updater.Release{Version: "0.5.0"}
+	if _, err := (verifiedSource{fixedSource{rel: rel}}).Check(t.Context(), updater.CheckRequest{}); err == nil {
+		t.Error("accepted a release that cannot be verified")
+	}
+	rel.Verification = &updater.Verification{DigestAlgo: "sha256", Digest: []byte{1}}
+	if got, err := (verifiedSource{fixedSource{rel: rel}}).Check(t.Context(), updater.CheckRequest{}); err != nil || got != rel {
+		t.Errorf("rejected a verified release: %v", err)
+	}
+}
+
+func TestStartCallsOnStart(t *testing.T) {
+	f := newFixture(t)
+	called := 0
+	f.api.engine.opts.OnStart = func() { called++ }
+	f.api.Start()
+	if called != 1 {
+		t.Fatalf("OnStart called %d times, want 1", called)
+	}
+}

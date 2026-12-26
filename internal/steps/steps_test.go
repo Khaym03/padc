@@ -1,4 +1,4 @@
-package views
+package steps
 
 import (
 	"slices"
@@ -16,7 +16,7 @@ func stepNames(steps []Step) []string {
 }
 
 func TestBuildStepsOrdersAndMergesSources(t *testing.T) {
-	units := []FlowRow{
+	units := []Unit{
 		{FlowName: "Orders", UnitName: "Main", RelPath: "Main.robin", State: service.StateModified},
 		{FlowName: "Orders", UnitName: "Load_Cfg", RelPath: "subflows/Load_Cfg.robin", State: service.StateSynced},
 		{FlowName: "Orders", UnitName: "Save", RelPath: "subflows/Save.robin", State: service.StateNew},
@@ -76,7 +76,7 @@ func TestStepAdvanceSkipsReferenceFields(t *testing.T) {
 	var visited []string
 	for i := s.Start; ; {
 		visited = append(visited, s.Fields[i].Label)
-		next := s.nextField(i)
+		next := s.NextField(i)
 		if next == i {
 			break
 		}
@@ -84,5 +84,22 @@ func TestStepAdvanceSkipsReferenceFields(t *testing.T) {
 	}
 	if want := []string{"Name", "External Name", "Default Value"}; !slices.Equal(visited, want) {
 		t.Fatalf("visited %v, want %v", visited, want)
+	}
+}
+
+func TestSubflowScopeDecidesParameterFields(t *testing.T) {
+	labels := func(scope string) []string {
+		s := newSubflowStep("Orders", service.IOSubflow{Name: "Save", Scope: scope, InputParams: []string{"Row"}, State: service.StateNew})
+		var out []string
+		for _, f := range s.Fields {
+			out = append(out, f.Label)
+		}
+		return out
+	}
+	if got, want := labels("global"), []string{"Name", "Scope"}; !slices.Equal(got, want) {
+		t.Errorf("global fields = %v, want %v", got, want)
+	}
+	if got, want := labels("local"), []string{"Name", "Scope", "Input"}; !slices.Equal(got, want) {
+		t.Errorf("local fields = %v, want %v", got, want)
 	}
 }

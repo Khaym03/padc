@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Khaym03/padc/internal/config"
 	"github.com/Khaym03/padc/internal/exporter"
 	"github.com/Khaym03/padc/internal/robin"
 )
@@ -36,8 +37,10 @@ type IOVariableManifest struct {
 
 // IOSubflowManifest describes one subflow entry in flow.io.json.
 // DataType and Optional are intentionally omitted because PAD only requires them on Main I/O.
+// Scope is "global" or "local"; when empty, the scope preference applies.
 type IOSubflowManifest struct {
 	Name        string   `json:"name"`
+	Scope       string   `json:"scope,omitempty"`
 	Description string   `json:"description,omitempty"`
 	Inputs      []string `json:"inputs,omitempty"`
 	Outputs     []string `json:"outputs,omitempty"`
@@ -51,8 +54,9 @@ type FlowIORequest struct {
 
 // FlowIOReport aggregates merged I/O and subflow contracts across exported flows.
 type FlowIOReport struct {
-	OutDir string           `json:"out_dir"`
-	Flows  []FlowIOContract `json:"flows"`
+	OutDir       string           `json:"out_dir"`
+	SubflowScope string           `json:"subflow_scope"` // Scope the user prefers for new subflows
+	Flows        []FlowIOContract `json:"flows"`
 }
 
 // FlowIOContract holds the merged Main inputs/outputs and subflow list for a single flow.
@@ -83,6 +87,7 @@ type IOVariable struct {
 // IOSubflow is a merged subflow entry combining flow.io.json, flow.meta.json, and subflows/*.robin.
 type IOSubflow struct {
 	Name         string    `json:"name"`
+	Scope        string    `json:"scope,omitempty"` // "global" or "local"
 	File         string    `json:"file,omitempty"`
 	Description  string    `json:"description,omitempty"`
 	Signature    string    `json:"signature,omitempty"`
@@ -101,12 +106,13 @@ func (s *Service) FlowIO(req FlowIORequest) (FlowIOReport, error) {
 	}
 
 	report := FlowIOReport{
-		OutDir: outDir,
-		Flows:  make([]FlowIOContract, 0, len(flowDirs)),
+		OutDir:       outDir,
+		SubflowScope: s.opts.SubflowScope,
+		Flows:        make([]FlowIOContract, 0, len(flowDirs)),
 	}
 
 	for _, fd := range flowDirs {
-		contract, err := loadFlowIOContract(fd)
+		contract, err := loadFlowIOContract(fd, s.opts.SubflowScope)
 		if err != nil {
 			return FlowIOReport{}, err
 		}
@@ -116,7 +122,7 @@ func (s *Service) FlowIO(req FlowIORequest) (FlowIOReport, error) {
 	return report, nil
 }
 
-func loadFlowIOContract(flowDir string) (FlowIOContract, error) {
+func loadFlowIOContract(flowDir, defaultScope string) (FlowIOContract, error) {
 	contract := FlowIOContract{
 		FlowName: filepath.Base(flowDir),
 		Dir:      flowDir,
@@ -197,7 +203,7 @@ func loadFlowIOContract(flowDir string) (FlowIOContract, error) {
 			diskSubflows = append(diskSubflows, u)
 		}
 	}
-	contract.Subflows = mergeIOSubflows(manifestSubflows, metaSubflows, diskSubflows)
+	contract.Subflows = mergeIOSubflows(manifestSubflows, metaSubflows, diskSubflows, defaultScope)
 
 	return contract, nil
 }
@@ -346,7 +352,7 @@ func mergeIOVariables(direction string, manifest []IOVariableManifest, meta []ex
 	return out
 }
 
-func mergeIOSubflows(manifest []IOSubflowManifest, meta []exporter.SubflowMeta, disk []ExportedUnit) []IOSubflow {
+func mergeIOSubflows(manifest []IOSubflowManifest, meta []exporter.SubflowMeta, disk []ExportedUnit, defaultScope string) []IOSubflow {
 	metaByName := make(map[string]exporter.SubflowMeta, len(meta))
 	for _, sf := range meta {
 		key := strings.ToLower(strings.TrimSpace(sf.Name))
@@ -365,8 +371,10 @@ func mergeIOSubflows(manifest []IOSubflowManifest, meta []exporter.SubflowMeta, 
 	seen := make(map[string]bool, len(manifest)+len(meta)+len(disk))
 	out := make([]IOSubflow, 0, len(manifest)+len(meta)+len(disk))
 
-	appendSubflow := func(name, desc string, manifestInputs, manifestOutputs []string) {
-		name = strings.TrimSpace(name)
+	appendSubflow := func(ms IOSubflowManifest) {
+		desc, manifestInputs, manifestOutputs := ms.Description, ms.Inputs, ms.Outputs
+		wantScope := strings.ToLower(strings.TrimSpace(ms.Scope))
+		name := strings.TrimSpace(ms.Name)
 		if name == "" {
 			return
 		}
@@ -377,6 +385,7 @@ func mergeIOSubflows(manifest []IOSubflowManifest, meta []exporter.SubflowMeta, 
 		seen[key] = true
 
 		msf, inMeta := metaByName[key]
+		hasParams := len(manifestInputs)+len(manifestOutputs) > 0
 		du, onDisk := diskByName[key]
 
 		sf := IOSubflow{
@@ -385,19 +394,29 @@ func mergeIOSubflows(manifest []IOSubflowManifest, meta []exporter.SubflowMeta, 
 			InputParams:  manifestInputs,
 			OutputParams: manifestOutputs,
 			State:        StateNew,
+			Scope:        subflowScope(wantScope, hasParams, defaultScope),
 		}
 		if inMeta {
 			sf.State = StateSynced
+			padScope := config.ScopeLocal
+			if msf.IsGlobal {
+				padScope = config.ScopeGlobal
+			}
+			if (wantScope != "" || hasParams) && sf.Scope != padScope {
+				sf.State = StateModified
+			} else {
+				sf.Scope = padScope
+			}
 			sf.File = msf.File
 			sf.Signature = msf.Signature
 			if len(manifestInputs) == 0 {
 				sf.InputParams = msf.InputParams
-			} else if !equalStringSlicesFold(manifestInputs, msf.InputParams) {
+			} else if sf.Scope == config.ScopeLocal && !equalStringSlicesFold(manifestInputs, msf.InputParams) {
 				sf.State = StateModified
 			}
 			if len(manifestOutputs) == 0 {
 				sf.OutputParams = msf.OutputParams
-			} else if !equalStringSlicesFold(manifestOutputs, msf.OutputParams) {
+			} else if sf.Scope == config.ScopeLocal && !equalStringSlicesFold(manifestOutputs, msf.OutputParams) {
 				sf.State = StateModified
 			}
 		}
@@ -420,16 +439,29 @@ func mergeIOSubflows(manifest []IOSubflowManifest, meta []exporter.SubflowMeta, 
 	}
 
 	for _, ms := range manifest {
-		appendSubflow(ms.Name, ms.Description, ms.Inputs, ms.Outputs)
+		appendSubflow(ms)
 	}
 	for _, msf := range meta {
-		appendSubflow(msf.Name, "", nil, nil)
+		appendSubflow(IOSubflowManifest{Name: msf.Name})
 	}
 	for _, du := range disk {
-		appendSubflow(du.Name, "", nil, nil)
+		appendSubflow(IOSubflowManifest{Name: du.Name})
 	}
 
 	return out
+}
+
+// subflowScope resolves the scope of a subflow PAD does not have yet: what flow.io.json says,
+// local when it declares parameters (only local subflows have them), or else the preference.
+func subflowScope(declared string, hasParams bool, preferred string) string {
+	switch {
+	case declared == config.ScopeGlobal || declared == config.ScopeLocal:
+		return declared
+	case hasParams:
+		return config.ScopeLocal
+	default:
+		return preferred
+	}
 }
 
 func equalStringSlicesFold(a, b []string) bool {

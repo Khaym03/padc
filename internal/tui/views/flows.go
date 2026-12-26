@@ -8,37 +8,22 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/Khaym03/padc/internal/robin"
 	"github.com/Khaym03/padc/internal/service"
+	"github.com/Khaym03/padc/internal/steps"
 	"github.com/Khaym03/padc/internal/tui/theme"
 )
 
-// FlowGroup summarizes one exported project/flow for the top-level selector.
-type FlowGroup struct {
-	FlowName     string
-	FlowID       string
-	FlowDir      string
-	Description  string
-	UnitCount    int
-	PendingCnt   int
-	State        service.UnitState
-	ErrorCount   int
-	WarningCount int
-}
-
-// FlowRow flattens one exported unit across status and check reports for navigation.
-type FlowRow struct {
-	FlowName     string
-	FlowID       string
-	FlowDir      string
-	UnitName     string
-	RelPath      string
-	State        service.UnitState
-	Hint         string
-	ErrorCount   int
-	WarningCount int
-	Diagnostics  []robin.Diagnostic
-}
+// Aliases keep the shared step model readable inside the TUI.
+type (
+	// FlowGroup summarizes one exported project/flow for the top-level selector.
+	FlowGroup = steps.Flow
+	// FlowRow is one exported unit joined with its check results.
+	FlowRow = steps.Unit
+	// Step is one thing to apply in PAD Designer.
+	Step = steps.Step
+	// StepField is one copyable value of a step.
+	StepField = steps.Field
+)
 
 // FlowsView implements [1] Flow with two levels:
 //  1. Project/Flow selector (activeFlow == "")
@@ -73,85 +58,15 @@ func NewFlowsView() *FlowsView {
 	}
 }
 
-func statePriority(s service.UnitState) int {
-	switch s {
-	case service.StateConflict:
-		return 4
-	case service.StateModified:
-		return 3
-	case service.StateOutdated:
-		return 2
-	case service.StateNew:
-		return 1
-	default:
-		return 0
-	}
-}
-
 // SetData rebuilds flow groups and steps from the latest status, check, and I/O reports.
 func (v *FlowsView) SetData(status *service.StatusReport, check *service.CheckReport, ioRep *service.FlowIOReport) {
 	curKey, curField, curScroll := v.position()
 
-	checkByKey := make(map[string]service.CheckUnitReport)
-	flowWarns := make(map[string]int)
-	if check != nil {
-		for _, f := range check.Flows {
-			flowWarns[strings.ToLower(f.FlowName)] = len(f.FlowDiagnostics)
-			for _, u := range f.Units {
-				checkByKey[strings.ToLower(f.FlowName+"/"+u.RelPath)] = u
-			}
-		}
+	v.flows = steps.Build(status, check, ioRep)
+	v.allSteps = nil
+	for _, f := range v.flows {
+		v.allSteps = append(v.allSteps, f.Steps...)
 	}
-
-	var groups []FlowGroup
-	var steps []Step
-	if status != nil {
-		for _, f := range status.Flows {
-			contract := findContract(ioRep, f)
-			var rows []FlowRow
-			grp := FlowGroup{
-				FlowName:     f.FlowName,
-				FlowID:       f.FlowID,
-				FlowDir:      f.Dir,
-				Description:  contract.Description,
-				UnitCount:    len(f.Units),
-				State:        service.StateSynced,
-				WarningCount: flowWarns[strings.ToLower(f.FlowName)],
-			}
-			for _, u := range f.Units {
-				row := FlowRow{
-					FlowName: f.FlowName,
-					FlowID:   f.FlowID,
-					FlowDir:  f.Dir,
-					UnitName: u.Name,
-					RelPath:  u.RelPath,
-					State:    u.State,
-					Hint:     u.Hint,
-				}
-				if cu, ok := checkByKey[strings.ToLower(f.FlowName+"/"+u.RelPath)]; ok {
-					row.ErrorCount = cu.ErrorCount
-					row.WarningCount = cu.WarningCount
-					row.Diagnostics = cu.Diagnostics
-				}
-				grp.ErrorCount += row.ErrorCount
-				grp.WarningCount += row.WarningCount
-				rows = append(rows, row)
-			}
-			flowSteps := buildSteps(f.FlowName, rows, contract)
-			for _, s := range flowSteps {
-				if statePriority(s.State) > statePriority(grp.State) {
-					grp.State = s.State
-				}
-				if s.Pending() {
-					grp.PendingCnt++
-				}
-			}
-			steps = append(steps, flowSteps...)
-			groups = append(groups, grp)
-		}
-	}
-	v.flows = groups
-	v.allSteps = steps
 
 	// Preserve activeFlow if it still exists; auto-enter when there is a single flow unless user backed out.
 	if v.activeFlow != "" {
@@ -174,17 +89,6 @@ func (v *FlowsView) SetData(status *service.StatusReport, check *service.CheckRe
 	if !v.restorePosition(curKey, curField, curScroll) {
 		v.selectFirstPending()
 	}
-}
-
-func findContract(rep *service.FlowIOReport, flow service.FlowStatus) service.FlowIOContract {
-	if rep != nil {
-		for _, c := range rep.Flows {
-			if strings.EqualFold(c.FlowName, flow.FlowName) {
-				return c
-			}
-		}
-	}
-	return service.FlowIOContract{FlowName: flow.FlowName}
 }
 
 func (v *FlowsView) position() (key string, field, scroll int) {
@@ -469,18 +373,18 @@ func (v *FlowsView) SelectedField() (StepField, int, bool) {
 // MarkCopied remembers that everything in s was copied. Copying does not prove it was pasted,
 // so the step stays pending until PAD reports it, and the mark is dropped if the content changes.
 func (v *FlowsView) MarkCopied(s Step) {
-	v.copied[s.Key()] = s.stamp
+	v.copied[s.Key()] = s.Stamp
 }
 
 func (v *FlowsView) isCopied(s Step) bool {
 	stamp, ok := v.copied[s.Key()]
-	return ok && s.Pending() && stamp == s.stamp
+	return ok && s.Pending() && stamp == s.Stamp
 }
 
 // Advance moves on after field of s was copied: to its next field, or to the next pending step
 // once s is complete. It returns a short hint describing what comes next.
 func (v *FlowsView) Advance(s Step, field int) string {
-	next := s.nextField(field)
+	next := s.NextField(field)
 	done := next == field
 	if done {
 		v.MarkCopied(s)
@@ -588,7 +492,7 @@ func (v *FlowsView) loadPreview() {
 		v.previewLines = nil
 		return
 	}
-	if stamp := s.Key() + s.stamp; stamp != v.previewStamp {
+	if stamp := s.Key() + s.Stamp; stamp != v.previewStamp {
 		v.previewStamp = stamp
 		full := filepath.Join(s.Unit.FlowDir, filepath.FromSlash(s.Unit.RelPath))
 		data, err := os.ReadFile(full)
@@ -904,7 +808,7 @@ func (v *FlowsView) renderFlowDetail(w int, st theme.Styles) string {
 }
 
 func stepHeading(s Step) string {
-	kind := map[StepKind]string{StepVariable: strings.ToLower(s.Direction) + " variable", StepSubflow: "subflow", StepMain: "main flow"}[s.Kind]
+	kind := map[steps.Kind]string{steps.KindVariable: strings.ToLower(s.Direction) + " variable", steps.KindSubflow: "subflow", steps.KindMain: "main flow"}[s.Kind]
 	state := "up to date"
 	switch s.State {
 	case service.StateNew:
@@ -929,17 +833,21 @@ func stepGuide(s Step) []string {
 	case service.StateConflict:
 		return []string{"Changed here and in PAD. Pasting replaces the PAD version, so review it first."}
 	}
-	if s.Kind == StepVariable {
+	if s.Kind == steps.KindVariable {
 		if s.State == service.StateModified {
 			return []string{"In PAD, edit this variable under Variables > Input / output variables."}
 		}
 		return []string{"In PAD: Variables > Input / output variables > + > " + s.Direction + ", then paste each value."}
 	}
-	if s.Kind == StepSubflow && s.State == service.StateNew {
-		if !s.HasCode {
-			return []string{"1. In PAD, create this subflow.", "2. Its code is not written yet (no .robin file)."}
+	if s.Kind == steps.KindSubflow && s.State == service.StateNew {
+		create := "1. In PAD, create this subflow."
+		if s.Scope != "" {
+			create = "1. In PAD, create this subflow as " + s.Scope + "."
 		}
-		return []string{"1. In PAD, create this subflow.", "2. Open it and paste the code."}
+		if !s.HasCode {
+			return []string{create, "2. Its code is not written yet (no .robin file)."}
+		}
+		return []string{create, "2. Open it and paste the code."}
 	}
 	return []string{"In PAD, open " + s.Name + ", press Ctrl+A and paste the code with Ctrl+V."}
 }
