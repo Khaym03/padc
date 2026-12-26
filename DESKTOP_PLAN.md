@@ -1,13 +1,13 @@
 # Plan: padc desktop
 
-> Estado: **propuesta para evaluar**. Esta rama solo contiene este documento; no hay código todavía.
-> Al aprobarse se implementa en esta misma rama y el documento se borra al final, como se hizo con `PADC_PLAN.md`.
+> Estado: **aprobado e implementado en esta rama**, pendiente de probar en Windows con PAD real.
+> El documento se borra al final, como se hizo con `PADC_PLAN.md`.
 
 ## 1. Qué se construye
 
 Una app de Windows para que cualquier colega aplique en Power Automate Desktop (PAD) los flows que genera la IA, sin usar la terminal. Reutiliza `internal/service`, que ya está separado de la CLI y de la TUI. La CLI sigue igual para los agentes; la TUI sigue existiendo.
 
-**Fuera de alcance:** editar código dentro de la app, Power Fx, macOS/Linux y subflows locales (sección 3).
+**Fuera de alcance:** editar código dentro de la app, Power Fx y macOS/Linux.
 
 ## 2. Stack y estructura
 
@@ -25,15 +25,15 @@ packaging/windows/desktop/   instalador NSIS por usuario
 - Mismo módulo Go y mismo tag `vX.Y.Z` para CLI y app: una sola versión y un solo release.
 - `steps.go` hoy vive dentro de la TUI. Se mueve a un paquete común para que TUI y app calculen los pasos con el mismo código.
 
-## 3. Solo subflows globales
+## 3. Subflows globales por defecto
 
 Interpretación usada: "flujos globales" = subflows con alcance **GLOBAL**. Los locales obligan a crear a mano cada entrada y salida en PAD, y ahí se cometen los errores. Las variables de entrada/salida del flow (`Main`) se mantienen.
 
 | Dónde | Cambio |
 | :--- | :--- |
-| `skills/padc/SKILL.md` | Regla para la IA: todo subflow es GLOBAL, sin `inputs`/`outputs` por subflow en `flow.io.json`, y con nombres de variable únicos porque se comparten en todo el flow |
-| `padc check` | Aviso nuevo si un subflow es local o declara parámetros |
-| App | Un subflow nuevo son dos pasos: crearlo con ese nombre como global y pegar el código. No se muestran campos de parámetros |
+| `skills/padc/SKILL.md` | Regla para la IA: los subflows nuevos siguen la preferencia del usuario (GLOBAL por defecto); los globales van sin `inputs`/`outputs` por subflow en `flow.io.json`, y con nombres de variable únicos porque se comparten en todo el flow |
+| `padc check` | Aviso si un subflow es local y el usuario no lo eligió así |
+| App | Un subflow nuevo son dos pasos: crearlo con ese nombre como global y pegar el código. Si es local, muestra también sus entradas y salidas |
 | Flows que ya tienen locales | Se ven y se pueden copiar, con la etiqueta "Local". No se bloquean ni se convierten solos |
 
 ## 4. Pantallas
@@ -114,7 +114,7 @@ Las compilaciones de desarrollo (`dev`) no buscan actualizaciones.
 
 ## 7. Ajustes necesarios en el código actual
 
-- **Preferencias en archivo propio, `~/.padc/desktop.toml`.** `config.toml` rechaza claves desconocidas: agregar `language` ahí haría fallar a las CLI ya instaladas (v0.3.0 o anterior). La carpeta de flows se sigue leyendo de `config.toml`, para que app, CLI e IA usen la misma.
+- **Preferencias en archivo propio, `~/.padc/preferences.toml`.** `config.toml` rechaza claves desconocidas: agregar `language` ahí haría fallar a las CLI ya instaladas (v0.3.0 o anterior). La carpeta de flows se sigue leyendo de `config.toml`, para que app, CLI e IA usen la misma.
 - **Falso conflicto por el salto de línea final.** Si la IA guarda un `.robin` sin salto de línea al final, `Status` no lo reconoce como igual al de PAD (comprobado con una prueba). Hay que normalizarlo; si no, el paso no llegaría a "Aplicado".
 - **Rutas relativas.** `padc.names.json` y `padc.connections.json` se buscan en la carpeta actual, que en una app de escritorio no es predecible. La app usará solo las globales de `~/.padc`.
 
@@ -139,8 +139,8 @@ La actualización va en la fase 2 a propósito: desde la primera versión instal
 - **PAD puede reescribir el código al pegarlo** (espacios, formato). Entonces el paso quedaría en conflicto aunque esté bien aplicado. Se comprueba con flows reales al inicio de la fase 3.
 - **La detección usa la caché local de PAD**, que puede incluir flows abiertos antes. Se muestran del más reciente al más antiguo.
 
-## 10. Decisiones por confirmar
+## 10. Decisiones confirmadas
 
-1. **¿La app instala también la CLI?** Los agentes de IA necesitan `padc.exe`. Propuesta: no en la primera versión; la CLI sigue con su MSI y Ajustes avisa si está desactualizada. Alternativa: incluirla en el instalador, con una actualización más compleja (dos ejecutables).
-2. **¿Subflow local es aviso o error?** Propuesta: aviso, para no romper los flows que ya los usan.
-3. **¿La regla de "solo globales" aplica también a CLI, TUI y skill?** Propuesta: sí; si la IA sigue generando locales, la app no resuelve el problema.
+1. **"Flujos globales" son los subflows con alcance GLOBAL.** Se sugieren, pero el usuario elige: hay una preferencia (global por defecto) en el asistente y en Ajustes, y cada subflow puede indicar su `scope` en `flow.io.json`.
+2. **La app instala también la CLI.** Va dentro del ejecutable de la app, así que una sola actualización renueva las dos.
+3. **Un subflow local da un aviso, no un error**, y ni siquiera eso si el usuario lo eligió.
