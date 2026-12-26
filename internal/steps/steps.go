@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Khaym03/padc/internal/config"
 	"github.com/Khaym03/padc/internal/exporter"
 	"github.com/Khaym03/padc/internal/robin"
 	"github.com/Khaym03/padc/internal/service"
@@ -79,6 +80,7 @@ type Step struct {
 	State       service.UnitState
 	Description string
 	Default     string
+	Scope       string // config.ScopeGlobal or config.ScopeLocal for subflows.
 	Fields      []Field
 	Start       int // First field worth copying for this state.
 	Unit        Unit
@@ -293,14 +295,23 @@ func newSubflowStep(flowName string, sf service.IOSubflow) Step {
 		FlowName:    flowName,
 		Name:        sf.Name,
 		State:       sf.State,
+		Scope:       sf.Scope,
 		Description: sf.Description,
 	}
 	s.addField("Name", sf.Name, false)
-	for _, p := range sf.InputParams {
-		s.addField("Input", p, false)
+	switch sf.Scope {
+	case config.ScopeGlobal:
+		s.addField("Scope", "Global", true)
+	case config.ScopeLocal:
+		s.addField("Scope", "Local", true)
 	}
-	for _, p := range sf.OutputParams {
-		s.addField("Output", p, false)
+	if sf.Scope != config.ScopeGlobal { // Global subflows have no parameters of their own.
+		for _, p := range sf.InputParams {
+			s.addField("Input", p, false)
+		}
+		for _, p := range sf.OutputParams {
+			s.addField("Output", p, false)
+		}
 	}
 	s.addField("Description", sf.Description, true)
 	s.addField("File", sf.File, true)
@@ -319,6 +330,7 @@ func unitStep(kind Kind, unit Unit, sf service.IOSubflow) Step {
 		s.State = service.StateModified
 	}
 	if kind == KindMain {
+		s.Scope = ""
 		s.Fields = nil // Main always exists; only its code is pasted.
 	}
 	s.Fields = append(s.Fields, Field{Label: "Code", Code: true})

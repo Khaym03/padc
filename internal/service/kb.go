@@ -173,6 +173,7 @@ func (s *Service) BuildContext(req ContextRequest) (ContextReport, error) {
 		FlowID:          flowID,
 		Modules:         modules,
 		SummaryMarkdown: summaryMD,
+		SubflowScope:    s.opts.SubflowScope,
 	})
 
 	rep := ContextReport{Pack: pack}

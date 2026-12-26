@@ -840,10 +840,14 @@ func stepGuide(s Step) []string {
 		return []string{"In PAD: Variables > Input / output variables > + > " + s.Direction + ", then paste each value."}
 	}
 	if s.Kind == steps.KindSubflow && s.State == service.StateNew {
-		if !s.HasCode {
-			return []string{"1. In PAD, create this subflow.", "2. Its code is not written yet (no .robin file)."}
+		create := "1. In PAD, create this subflow."
+		if s.Scope != "" {
+			create = "1. In PAD, create this subflow as " + s.Scope + "."
 		}
-		return []string{"1. In PAD, create this subflow.", "2. Open it and paste the code."}
+		if !s.HasCode {
+			return []string{create, "2. Its code is not written yet (no .robin file)."}
+		}
+		return []string{create, "2. Open it and paste the code."}
 	}
 	return []string{"In PAD, open " + s.Name + ", press Ctrl+A and paste the code with Ctrl+V."}
 }

@@ -86,3 +86,20 @@ func TestStepAdvanceSkipsReferenceFields(t *testing.T) {
 		t.Fatalf("visited %v, want %v", visited, want)
 	}
 }
+
+func TestSubflowScopeDecidesParameterFields(t *testing.T) {
+	labels := func(scope string) []string {
+		s := newSubflowStep("Orders", service.IOSubflow{Name: "Save", Scope: scope, InputParams: []string{"Row"}, State: service.StateNew})
+		var out []string
+		for _, f := range s.Fields {
+			out = append(out, f.Label)
+		}
+		return out
+	}
+	if got, want := labels("global"), []string{"Name", "Scope"}; !slices.Equal(got, want) {
+		t.Errorf("global fields = %v, want %v", got, want)
+	}
+	if got, want := labels("local"), []string{"Name", "Scope", "Input"}; !slices.Equal(got, want) {
+		t.Errorf("local fields = %v, want %v", got, want)
+	}
+}
