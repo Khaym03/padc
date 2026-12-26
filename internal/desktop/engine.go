@@ -26,6 +26,9 @@ var kindNames = map[steps.Kind]string{
 	steps.KindMain:     "main",
 }
 
+// attachTime is more than the watcher needs to start noticing changes.
+const attachTime = time.Second
+
 // Options configures the backend. Empty fields use the same defaults as the CLI.
 type Options struct {
 	ConfigPath      string
@@ -191,8 +194,20 @@ func (e *engine) watch(ctx context.Context) {
 	if err != nil {
 		dirs = nil
 	}
-	e.refresh()
+
+	// Read while the watcher attaches, and once more after: a change made in between would trigger
+	// no event. Refreshing without changes publishes nothing.
+	var first sync.WaitGroup
+	first.Go(func() {
+		e.refresh()
+		select {
+		case <-ctx.Done():
+		case <-time.After(attachTime):
+			e.refresh()
+		}
+	})
 	_ = watcher.WatchMulti(ctx, append(slices.Clone(dirs), flowsDir), debounce, e.refresh)
+	first.Wait()
 }
 
 // refresh brings in what changed in PAD, recomputes every flow, and publishes the result if it differs.
