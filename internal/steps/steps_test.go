@@ -1,4 +1,4 @@
-package views
+package steps
 
 import (
 	"slices"
@@ -16,7 +16,7 @@ func stepNames(steps []Step) []string {
 }
 
 func TestBuildStepsOrdersAndMergesSources(t *testing.T) {
-	units := []FlowRow{
+	units := []Unit{
 		{FlowName: "Orders", UnitName: "Main", RelPath: "Main.robin", State: service.StateModified},
 		{FlowName: "Orders", UnitName: "Load_Cfg", RelPath: "subflows/Load_Cfg.robin", State: service.StateSynced},
 		{FlowName: "Orders", UnitName: "Save", RelPath: "subflows/Save.robin", State: service.StateNew},
@@ -76,7 +76,7 @@ func TestStepAdvanceSkipsReferenceFields(t *testing.T) {
 	var visited []string
 	for i := s.Start; ; {
 		visited = append(visited, s.Fields[i].Label)
-		next := s.nextField(i)
+		next := s.NextField(i)
 		if next == i {
 			break
 		}
