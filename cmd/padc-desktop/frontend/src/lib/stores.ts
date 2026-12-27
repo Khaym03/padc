@@ -52,12 +52,14 @@ interface UIStore {
   field: number
   onlyPending: boolean
   adding: boolean
+  copiedFields: Record<string, number[]>
   go: (screen: Screen) => void
   openFlow: (name: string) => void
   selectStep: (step: Pick<Step, "key" | "start">) => void
   setField: (field: number) => void
   setOnlyPending: (v: boolean) => void
   setAdding: (v: boolean) => void
+  markFieldCopied: (stepKey: string, field: number) => void
 }
 
 export const useUI = create<UIStore>()((set) => ({
@@ -67,12 +69,19 @@ export const useUI = create<UIStore>()((set) => ({
   field: 0,
   onlyPending: false,
   adding: false,
+  copiedFields: {},
   go: (screen) => set({ screen }),
   openFlow: (flow) => set({ flow, stepKey: "", field: 0, screen: "flow", adding: false }),
   selectStep: (s) => set({ stepKey: s.key, field: s.start }),
   setField: (field) => set({ field }),
   setOnlyPending: (onlyPending) => set({ onlyPending }),
   setAdding: (adding) => set({ adding }),
+  markFieldCopied: (stepKey, field) =>
+    set((cur) => {
+      const existing = cur.copiedFields[stepKey] ?? []
+      if (existing.includes(field)) return cur
+      return { copiedFields: { ...cur.copiedFields, [stepKey]: [...existing, field] } }
+    }),
 }))
 
 export type StepStatus = "pending" | "copied" | "applied" | "newer" | "conflict"

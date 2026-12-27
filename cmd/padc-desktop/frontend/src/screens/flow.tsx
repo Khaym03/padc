@@ -1,4 +1,4 @@
-import { ClipboardPaste, Copy, Ellipsis, FolderOpen, GraduationCap, Pencil, RefreshCw, Sparkles } from "lucide-react"
+import { Check, ClipboardPaste, Copy, Ellipsis, FolderOpen, GraduationCap, Pencil, RefreshCw, Sparkles } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
@@ -145,20 +145,25 @@ function guide(t: T, s: Step): string[] {
 function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
   const t = useT()
   const { stepKey, field: chosen } = useUI()
-  const [copying, setCopying] = useState(false)
+  const copied = useUI((s) => s.copiedFields[step.key])
+  const copyingRef = useRef(false)
   const [confirming, setConfirming] = useState(false)
+  const [flash, setFlash] = useState<{ index: number; seq: number } | null>(null)
   const status = stepStatus(step)
   const index = stepKey === step.key && step.fields[chosen] ? chosen : step.start
   const field = step.fields[index]
   const instructions = guide(t, step)
 
   const copy = async (i: number, bootstrap = false) => {
-    setCopying(true)
+    if (copyingRef.current) return
+    copyingRef.current = true
     try {
       const res = await api.copyField(step.key, i, bootstrap)
       if (res.stubbed > 0) toast.warning(t("step.stubbed", { n: res.stubbed }))
       else if (res.issues) toast.warning(t("step.issues", { issues: res.issues }))
       const ui = useUI.getState()
+      ui.markFieldCopied(step.key, i)
+      setFlash((prev) => ({ index: i, seq: (prev?.seq ?? 0) + 1 }))
       if (res.next >= 0) {
         useUI.setState({ stepKey: step.key, field: res.next })
         return
@@ -173,7 +178,7 @@ function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
     } catch (err) {
       toast.error(t("error.copy"), { description: errorText(err) })
     } finally {
-      setCopying(false)
+      copyingRef.current = false
     }
   }
 
@@ -214,7 +219,7 @@ function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
         <div className="flex flex-wrap items-center gap-2">
           {status === "conflict" ? (
             <>
-              <Button disabled={copying} onClick={() => void copy(step.start)}>
+              <Button onClick={() => void copy(step.start)}>
                 <Copy />
                 {t("step.keepLocal")}
               </Button>
@@ -225,20 +230,20 @@ function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
               )}
             </>
           ) : status === "pending" && field ? (
-            <Button size="lg" disabled={copying} onClick={() => void copy(index)}>
+            <Button size="lg" onClick={() => void copy(index)}>
               <Copy />
               {t("step.copyNext", { field: fieldLabel(t, field.label).toLowerCase() })}
             </Button>
           ) : (
             step.hasCode && (
-              <Button variant="outline" disabled={copying} onClick={() => void copy(step.fields.length - 1)}>
+              <Button variant="outline" onClick={() => void copy(step.fields.length - 1)}>
                 <Copy />
                 {t("step.copyAgain")}
               </Button>
             )
           )}
           {step.hasCode && step.pending && step.errors > 0 && (
-            <Button variant="ghost" title={t("step.bootstrap.hint")} disabled={copying} onClick={() => void copy(step.fields.length - 1, true)}>
+            <Button variant="ghost" title={t("step.bootstrap.hint")} onClick={() => void copy(step.fields.length - 1, true)}>
               {t("step.bootstrap")}
             </Button>
           )}
@@ -249,7 +254,7 @@ function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
           )}
         </div>
 
-        <Fields step={step} active={status === "pending" ? index : -1} onCopy={(i) => void copy(i)} />
+        <Fields step={step} active={status === "pending" ? index : -1} copied={copied} flash={flash} onCopy={(i) => void copy(i)} />
         {step.hasCode && <Preview step={step} />}
       </div>
 
@@ -271,25 +276,81 @@ function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
   )
 }
 
-function Fields({ step, active, onCopy }: { step: Step; active: number; onCopy: (i: number) => void }) {
+function fieldRowTint(label: string): string {
+  switch (label) {
+    case "Name":
+    case "External Name":
+      return "bg-field-name"
+    case "Input":
+      return "bg-field-input"
+    case "Output":
+      return "bg-field-output"
+    default:
+      return ""
+  }
+}
+
+function Fields({
+  step,
+  active,
+  copied,
+  flash,
+  onCopy,
+}: {
+  step: Step
+  active: number
+  copied?: number[]
+  flash: { index: number; seq: number } | null
+  onCopy: (i: number) => void
+}) {
   const t = useT()
   const rows = step.fields.map((f, i) => ({ f, i })).filter(({ f }) => !f.code)
   if (rows.length === 0) return null
   return (
-    <dl className="divide-y rounded-md border">
-      {rows.map(({ f, i }) => (
-        <div key={i} className={cn("grid grid-cols-[8rem_1fr_auto] items-center gap-3 py-1.5 pr-1.5 pl-3", i === active && "bg-accent/60")}>
-          <dt className="text-muted-foreground text-xs">{fieldLabel(t, f.label)}</dt>
-          <dd className="selectable min-w-0 break-words">{fieldValue(t, f.label, f.value)}</dd>
-          {f.ref ? (
-            <span className="h-8" />
-          ) : (
-            <Button variant="ghost" size="icon" aria-label={`${t("common.copy")} ${fieldLabel(t, f.label)}`} onClick={() => onCopy(i)}>
-              <Copy />
-            </Button>
-          )}
-        </div>
-      ))}
+    <dl className="divide-y overflow-hidden rounded-md border">
+      {rows.map(({ f, i }) => {
+        const tint = fieldRowTint(f.label)
+        const done = copied?.includes(i) ?? false
+        const flashing = flash?.index === i
+        const label = fieldLabel(t, f.label)
+        return (
+          <div
+            key={i}
+            className={cn(
+              "relative grid grid-cols-[8rem_1fr_auto] items-center gap-3 py-1.5 pr-1.5 pl-3",
+              tint,
+              i === active && ["shadow-[inset_2px_0_0_var(--ring)]", !tint && "bg-accent/60"],
+            )}
+          >
+            {flashing && <span key={flash.seq} aria-hidden="true" className="field-copy-flash pointer-events-none absolute inset-0" />}
+            <dt className="text-muted-foreground truncate text-xs">{label}</dt>
+            <dd className={cn("selectable min-w-0 break-words transition-colors duration-150", done && "text-muted-foreground")}>
+              {fieldValue(t, f.label, f.value)}
+            </dd>
+            {f.ref ? (
+              <span className="h-8" />
+            ) : (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="group transition-transform duration-100 active:scale-95"
+                title={done ? t("common.copied") : t("common.copy")}
+                aria-label={`${t(done ? "common.copied" : "common.copy")} ${label}`}
+                onClick={() => onCopy(i)}
+              >
+                {done ? (
+                  <>
+                    <Check className="text-applied field-check-pop group-hover:hidden" />
+                    <Copy className="hidden group-hover:block" />
+                  </>
+                ) : (
+                  <Copy />
+                )}
+              </Button>
+            )}
+          </div>
+        )
+      })}
     </dl>
   )
 }

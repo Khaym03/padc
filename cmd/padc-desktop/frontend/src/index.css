@@ -28,6 +28,11 @@
   --copied: oklch(0.52 0.14 250);
   --applied: oklch(0.5 0.12 155);
   --conflict: oklch(0.55 0.2 27);
+
+  /* Subtle background tints to distinguish field types in the detail table. */
+  --field-name: oklch(0.21 0.006 286 / 0.035);
+  --field-input: oklch(0.55 0.12 235 / 0.065);
+  --field-output: oklch(0.6 0.12 65 / 0.065);
 }
 
 .dark {
@@ -55,6 +60,10 @@
   --copied: oklch(0.75 0.11 245);
   --applied: oklch(0.76 0.13 155);
   --conflict: oklch(0.72 0.16 22);
+
+  --field-name: oklch(0.96 0.002 286 / 0.045);
+  --field-input: oklch(0.72 0.11 235 / 0.085);
+  --field-output: oklch(0.76 0.11 65 / 0.08);
 }
 
 @theme inline {
@@ -78,6 +87,9 @@
   --color-copied: var(--copied);
   --color-applied: var(--applied);
   --color-conflict: var(--conflict);
+  --color-field-name: var(--field-name);
+  --color-field-input: var(--field-input);
+  --color-field-output: var(--field-output);
   --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Code", ui-monospace, monospace;
 }
@@ -142,5 +154,31 @@
   }
   .window-no-drag {
     --wails-draggable: no-drag;
+  }
+  .field-copy-flash {
+    animation: field-copy-flash 180ms ease-out forwards;
+  }
+  .field-check-pop {
+    animation: field-check-pop 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+
+@keyframes field-copy-flash {
+  0% {
+    background-color: color-mix(in oklch, var(--foreground) 12%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes field-check-pop {
+  0% {
+    transform: scale(0.8);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
   }
 }

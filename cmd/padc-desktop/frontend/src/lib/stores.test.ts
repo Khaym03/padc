@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { Flow, Snapshot, Step } from "./api"
-import { currentStep, nextStep, stepStatus, useData } from "./stores"
+import { currentStep, nextStep, stepStatus, useData, useUI } from "./stores"
 
 const step = (key: string, over: Partial<Step> = {}): Step => ({
   key,
@@ -46,5 +46,22 @@ describe("steps", () => {
     expect(nextStep(f, "a")?.key).toBe("c")
     expect(nextStep(f, "c")?.key).toBe("a")
     expect(nextStep(flow([step("a")]), "a")).toBeUndefined()
+  })
+})
+
+describe("copiedFields", () => {
+  it("marks fields as copied idempotently and per step key", () => {
+    useUI.setState({ copiedFields: {} })
+    const { markFieldCopied } = useUI.getState()
+
+    markFieldCopied("flow/sub/a", 0)
+    markFieldCopied("flow/sub/a", 2)
+    markFieldCopied("flow/sub/a", 0)
+    markFieldCopied("flow/sub/b", 1)
+
+    expect(useUI.getState().copiedFields).toEqual({
+      "flow/sub/a": [0, 2],
+      "flow/sub/b": [1],
+    })
   })
 })
