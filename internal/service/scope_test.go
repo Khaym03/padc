@@ -69,20 +69,15 @@ func TestSubflowScopeResolution(t *testing.T) {
 	}
 }
 
-func TestLocalSubflowIsSuggestedNotForced(t *testing.T) {
+func TestLocalSubflowDoesNotWarn(t *testing.T) {
 	f := newSyncFixture(t, scopeScript)
-	if got := f.scopeWarnings(); len(got) != 1 || got[0] != "Load" {
-		t.Fatalf("warnings = %v, want [Load]", got)
-	}
-
-	f.edit(FlowIOFileName, `{"subflows": [{"name": "Load", "scope": "local"}]}`)
 	if got := f.scopeWarnings(); len(got) != 0 {
-		t.Errorf("an explicit choice still warns: %v", got)
+		t.Fatalf("local subflow should not warn with global default preference, got %v", got)
 	}
 
 	f.edit(FlowIOFileName, `{}`)
 	f.svc.opts.SubflowScope = config.ScopeLocal
 	if got := f.scopeWarnings(); len(got) != 0 {
-		t.Errorf("a local preference still warns: %v", got)
+		t.Errorf("local subflow should not warn with local preference, got %v", got)
 	}
 }

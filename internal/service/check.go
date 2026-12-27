@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Khaym03/padc/internal/config"
 	"github.com/Khaym03/padc/internal/exporter"
 	"github.com/Khaym03/padc/internal/robin"
 )
@@ -193,6 +192,7 @@ func (s *Service) checkFlow(
 			Code:   code,
 		}
 		if sf, ok := subParamsByName[strings.ToLower(u.Name)]; ok {
+			au.IsLocal = !sf.IsGlobal
 			au.InputParams = sf.InputParams
 			au.OutputParams = sf.OutputParams
 		}
@@ -246,6 +246,7 @@ func (s *Service) checkFlow(
 			Arguments:     flowArgs,
 			SensitiveVars: sensitiveVars,
 			Units:         analysisUnits,
+			Catalog:       catalog,
 		}, fileByUnit)
 		for _, d := range staticDiags {
 			if unitFilter != "" && !strings.EqualFold(d.Unit, unitFilter) && !strings.Contains(strings.ToLower(d.Unit), unitFilter) {
@@ -271,49 +272,5 @@ func (s *Service) checkFlow(
 		}
 	}
 
-	for _, d := range s.scopeDiagnostics(flowDir) {
-		if unitFilter != "" && !strings.Contains(strings.ToLower(d.Unit), unitFilter) {
-			continue
-		}
-		flowRep.WarningCount++
-		flowRep.FlowDiagnostics = append(flowRep.FlowDiagnostics, d)
-	}
-
 	return flowRep, nil
-}
-
-// scopeDiagnostics suggests global scope for local subflows. It stays quiet when the user prefers
-// local ones or flow.io.json asks for that scope explicitly: the choice is theirs.
-func (s *Service) scopeDiagnostics(flowDir string) []robin.Diagnostic {
-	if s.opts.SubflowScope != config.ScopeGlobal {
-		return nil
-	}
-	contract, err := loadFlowIOContract(flowDir, s.opts.SubflowScope)
-	if err != nil {
-		return nil // Reported by FlowIO.
-	}
-	chosen := make(map[string]bool)
-	if m, _, err := readFlowIOManifest(flowDir); err == nil && m != nil {
-		for _, sf := range m.Subflows {
-			if strings.EqualFold(strings.TrimSpace(sf.Scope), config.ScopeLocal) {
-				chosen[strings.ToLower(strings.TrimSpace(sf.Name))] = true
-			}
-		}
-	}
-	var diags []robin.Diagnostic
-	for _, sf := range contract.Subflows {
-		if sf.Scope != config.ScopeLocal || chosen[strings.ToLower(sf.Name)] {
-			continue
-		}
-		diags = append(diags, robin.Diagnostic{
-			Layer:      robin.LayerStatic,
-			Severity:   robin.SeverityWarning,
-			File:       sf.File,
-			Unit:       sf.Name,
-			Rule:       "local-subflow",
-			Message:    fmt.Sprintf("el subflow %q es local: sus entradas y salidas se crean a mano en PAD", sf.Name),
-			Suggestion: `usa alcance global, o declara "scope": "local" en flow.io.json si lo prefieres así`,
-		})
-	}
-	return diags
 }

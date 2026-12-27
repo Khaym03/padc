@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // StaticFinding represents a Microsoft PAD Static Analysis rule violation detected in Robin code.
@@ -58,26 +59,36 @@ type FlowAnalysisInput struct {
 	Arguments     []FlowArgInfo  // Full argument metadata (direction + default value check)
 	SensitiveVars []string       // Variables listed in @SENSITIVE: [...]
 	Units         []AnalysisUnit // Main + all subflows
+	Catalog       ActionCatalog  // Optional action catalog for enum/action-call disambiguation
 }
 
 // AnalysisUnit is a single Robin unit (Main or a subflow) to analyze.
 type AnalysisUnit struct {
 	Name         string
 	IsMain       bool
+	IsLocal      bool
 	Code         string
 	InputParams  []string
 	OutputParams []string
 }
 
 var (
-	reOutputArrow   = regexp.MustCompile(`=>\s*([A-Za-z_][A-Za-z0-9_.]*)`)
-	reSetVar        = regexp.MustCompile(`^SET\s+([A-Za-z_][A-Za-z0-9_.]*)\s+TO\b`)
-	reLoopForeach   = regexp.MustCompile(`^LOOP\s+FOREACH\s+([A-Za-z_][A-Za-z0-9_]*)\s+IN\b`)
-	reLoopFrom      = regexp.MustCompile(`^LOOP\s+([A-Za-z_][A-Za-z0-9_]*)\s+FROM\b`)
-	reHardWait      = regexp.MustCompile(`^WAIT\s+(\d+(?:\.\d+)?)\s*$`)
-	reInfiniteWhile = regexp.MustCompile(`(?i)^LOOP\s+WHILE\s*\(?\s*(true|1\s*=\s*1)\s*\)?\s*$`)
-	reHardcodedPwd  = regexp.MustCompile(`(?i)\bPassword:\s*(\$'''[^']*'''|'[^']*')`)
-	reWordIdent     = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+	reOutputArrow      = regexp.MustCompile(`=>\s*([A-Za-z_][A-Za-z0-9_.]*)`)
+	reSetVar           = regexp.MustCompile(`^SET\s+([A-Za-z_][A-Za-z0-9_.]*)\s+TO\b`)
+	reSetSplit         = regexp.MustCompile(`(?i)^SET\s+(.+?)\s+TO(?:\s+(.*))?$`)
+	reLoopForeach      = regexp.MustCompile(`^LOOP\s+FOREACH\s+([A-Za-z_][A-Za-z0-9_]*)\s+IN\b`)
+	reLoopForeachRHS   = regexp.MustCompile(`(?i)^LOOP\s+FOREACH\s+(?:GLOBAL\.)?[\p{L}_][\p{L}\p{N}_]*\s+IN\s+(.*)$`)
+	reLoopFrom         = regexp.MustCompile(`^LOOP\s+([A-Za-z_][A-Za-z0-9_]*)\s+FROM\b`)
+	reLoopFromRHS      = regexp.MustCompile(`(?i)^LOOP\s+(?:GLOBAL\.)?[\p{L}_][\p{L}\p{N}_]*\s+FROM\s+(.*)$`)
+	reCallStrip        = regexp.MustCompile(`(?i)^CALL\s+(?:'(?:\\'|[^'])*'|\S+)\s*`)
+	reOutputBindQuoted = regexp.MustCompile(`@?'[^']*'\s*=>\s*(?:GLOBAL\.)?[\p{L}_][\p{L}\p{N}_.]*`)
+	reOutputBindNamed  = regexp.MustCompile(`@?[\p{L}_][\p{L}\p{N}_.]*\s*=>\s*(?:GLOBAL\.)?[\p{L}_][\p{L}\p{N}_.]*`)
+	reOutputBindBare   = regexp.MustCompile(`=>\s*(?:GLOBAL\.)?[\p{L}_][\p{L}\p{N}_.]*`)
+	reParamKeyQuoted   = regexp.MustCompile(`@?'[^']*'\s*:`)
+	reParamKeyNamed    = regexp.MustCompile(`@?[\p{L}_][\p{L}\p{N}_.]*\s*:`)
+	reHardWait         = regexp.MustCompile(`^WAIT\s+(\d+(?:\.\d+)?)\s*$`)
+	reInfiniteWhile    = regexp.MustCompile(`(?i)^LOOP\s+WHILE\s*\(?\s*(true|1\s*=\s*1)\s*\)?\s*$`)
+	reHardcodedPwd     = regexp.MustCompile(`(?i)\bPassword:\s*(\$'''[^']*'''|'[^']*')`)
 )
 
 const (
@@ -147,8 +158,47 @@ func AnalyzeFlow(in FlowAnalysisInput) []StaticFinding {
 		sensitiveSet[strings.ToLower(strings.TrimSpace(sv))] = struct{}{}
 	}
 
-	// Build a global identifier frequency map across all units to detect action `=> Var` outputs never read anywhere.
-	globalIdentCounts := countIdentsAcrossFlow(in.Units)
+	// Collect scope-aware variable reads across all units.
+	unitLocalReads := make([]map[string]struct{}, len(in.Units))
+	sharedGlobalReads := make(map[string]struct{})
+	for i, u := range in.Units {
+		localReads, globalReads := collectUnitVarReads(u.Code, in.Catalog)
+		unitLocalReads[i] = localReads
+		if !isLocalUnit(u) {
+			for k := range localReads {
+				sharedGlobalReads[k] = struct{}{}
+			}
+		}
+		for k := range globalReads {
+			sharedGlobalReads[k] = struct{}{}
+		}
+	}
+
+	// Flag flow-level Input arguments that are never read in any global scope (or via GLOBAL.<Arg>).
+	// Only run when full Arguments metadata is provided (legacy ArgNames callers don't specify directions).
+	if len(in.Arguments) > 0 {
+		seenUnusedInputs := make(map[string]struct{})
+		for _, arg := range in.Arguments {
+			if !strings.EqualFold(arg.Direction, "Input") {
+				continue
+			}
+			aLow := strings.ToLower(strings.TrimSpace(arg.Name))
+			if aLow == "" {
+				continue
+			}
+			if _, read := sharedGlobalReads[aLow]; !read {
+				if _, dup := seenUnusedInputs[aLow]; !dup {
+					seenUnusedInputs[aLow] = struct{}{}
+					findings = append(findings, StaticFinding{
+						RuleID:  "unused-variable",
+						Unit:    "(flow)",
+						Message: fmt.Sprintf("la variable de entrada %q nunca se lee en el flow", arg.Name),
+					})
+				}
+			}
+		}
+	}
+
 	flowOutputArgs := make(map[string]struct{})
 	for _, a := range args {
 		if strings.EqualFold(a.Direction, "Output") {
@@ -161,7 +211,7 @@ func AnalyzeFlow(in FlowAnalysisInput) []StaticFinding {
 	calledSubflows := make(map[string]struct{})
 	canonicalName := make(map[string]string)
 
-	for _, u := range in.Units {
+	for i, u := range in.Units {
 		uKey := strings.ToLower(strings.TrimSpace(u.Name))
 		canonicalName[uKey] = u.Name
 
@@ -176,7 +226,7 @@ func AnalyzeFlow(in FlowAnalysisInput) []StaticFinding {
 			}
 		}
 
-		unitFindings, waitCount, calls := analyzeUnit(u, sensitiveSet, globalIdentCounts, flowOutputArgs)
+		unitFindings, waitCount, calls := analyzeUnit(u, sensitiveSet, unitLocalReads[i], sharedGlobalReads, isLocalUnit(u), flowOutputArgs)
 		findings = append(findings, unitFindings...)
 		totalWaits += waitCount
 		for _, target := range calls {
@@ -233,10 +283,21 @@ type blockFrame struct {
 	reportedUnrch   bool
 }
 
+func isLocalUnit(u AnalysisUnit) bool {
+	return !u.IsMain && (u.IsLocal || len(u.InputParams) > 0 || len(u.OutputParams) > 0)
+}
+
+type assignedVar struct {
+	name     string
+	isGlobal bool
+}
+
 func analyzeUnit(
 	u AnalysisUnit,
 	sensitiveSet map[string]struct{},
-	globalIdentCounts map[string]int,
+	unitLocalReads map[string]struct{},
+	sharedGlobalReads map[string]struct{},
+	uIsLocal bool,
 	flowOutputArgs map[string]struct{},
 ) ([]StaticFinding, int, []string) {
 	normalized := normalizeNewlines(strings.TrimPrefix(u.Code, "\uFEFF"))
@@ -435,8 +496,10 @@ func analyzeUnit(
 			}
 		}
 
-		// Check variable length (>40 chars), password sensitivity, and unused action outputs (`=> Var`).
-		for _, vName := range extractAssignedVars(trimmed) {
+		// Check variable length (>40 chars), password sensitivity, and unused assigned variables.
+		assigned := extractAssignedVars(trimmed)
+		for _, av := range assigned {
+			vName := av.name
 			if len([]rune(vName)) > maxVarNameLen {
 				vKey := strings.ToLower(vName)
 				if _, dup := seenLongVars[vKey]; !dup {
@@ -478,17 +541,24 @@ func analyzeUnit(
 			}
 		}
 
-		// Check assigned variables (`SET Var TO` and `=> Var`) that are never read anywhere in the flow.
-		for _, vName := range extractAssignedVars(trimmed) {
+		// Check assigned variables (`SET Var TO`, `LOOP`, and `=> Var`) that are never read in scope.
+		for _, av := range assigned {
+			vName := av.name
 			vLow := strings.ToLower(vName)
-			if _, isFlowOut := flowOutputArgs[vLow]; isFlowOut {
-				continue
+			isGlobalTarget := !uIsLocal || av.isGlobal
+			var isRead bool
+			if isGlobalTarget {
+				if _, isFlowOut := flowOutputArgs[vLow]; isFlowOut {
+					continue
+				}
+				_, isRead = sharedGlobalReads[vLow]
+			} else {
+				if _, isSubOut := subflowOutParams[vLow]; isSubOut {
+					continue
+				}
+				_, isRead = unitLocalReads[vLow]
 			}
-			if _, isSubOut := subflowOutParams[vLow]; isSubOut {
-				continue
-			}
-			// If identifier appears only once across the entire flow (solely on this assignment), it's unused.
-			if globalIdentCounts[vLow] <= 1 {
+			if !isRead {
 				if _, dup := seenUnusedVars[vLow]; !dup {
 					seenUnusedVars[vLow] = struct{}{}
 					findings = append(findings, StaticFinding{
@@ -582,6 +652,26 @@ func analyzeUnit(
 		}
 	}
 
+	// Check unused input parameters on local subflows.
+	if uIsLocal {
+		for _, p := range u.InputParams {
+			pLow := strings.ToLower(strings.TrimSpace(p))
+			if pLow == "" {
+				continue
+			}
+			if _, read := unitLocalReads[pLow]; !read {
+				if _, dup := seenUnusedVars[pLow]; !dup {
+					seenUnusedVars[pLow] = struct{}{}
+					findings = append(findings, StaticFinding{
+						RuleID:  "unused-variable",
+						Unit:    u.Name,
+						Message: fmt.Sprintf("el parámetro de entrada %q nunca se lee en el subflow", p),
+					})
+				}
+			}
+		}
+	}
+
 	// Rule: Threshold on number of actions per subflow (>50 visual actions; applies to subflows only, not Main).
 	if !u.IsMain && visualActions > maxSubflowActions {
 		findings = append(findings, StaticFinding{
@@ -613,52 +703,262 @@ func looksLikePasswordVar(name string) bool {
 	return strings.Contains(low, "password") || strings.Contains(low, "passwd") || strings.Contains(low, "secret")
 }
 
-func countIdentsAcrossFlow(units []AnalysisUnit) map[string]int {
-	counts := make(map[string]int)
-	for _, u := range units {
-		norm := normalizeNewlines(strings.TrimPrefix(u.Code, "\uFEFF"))
-		for line := range strings.SplitSeq(norm, "\n") {
-			t := strings.TrimSpace(line)
-			if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "DISABLE ") {
+func collectUnitVarReads(code string, catalog ActionCatalog) (map[string]struct{}, map[string]struct{}) {
+	localReads := make(map[string]struct{})
+	globalReads := make(map[string]struct{})
+
+	scan := Scan(code)
+	for _, st := range scan.Statements {
+		if st.Comment {
+			continue
+		}
+		trimmed := strings.TrimSpace(st.Bare)
+		if trimmed == "" ||
+			strings.HasPrefix(trimmed, "DISABLE ") ||
+			strings.HasPrefix(trimmed, "@@") ||
+			strings.HasPrefix(trimmed, "@SENSITIVE:") ||
+			hasKeyword(trimmed, "**REGION") ||
+			hasKeyword(trimmed, "**ENDREGION") ||
+			hasKeyword(trimmed, "REGION") ||
+			hasKeyword(trimmed, "ENDREGION") {
+			continue
+		}
+		upper := strings.ToUpper(trimmed)
+		if upper == "END" ||
+			upper == "ELSE" ||
+			upper == "NEXT LOOP" ||
+			upper == "EXIT LOOP" ||
+			upper == "EXIT FUNCTION" ||
+			upper == "BLOCK" ||
+			strings.HasPrefix(upper, "ON ERROR") ||
+			strings.HasPrefix(upper, "ON BLOCK ERROR") ||
+			strings.HasPrefix(upper, "LABEL ") ||
+			strings.HasPrefix(upper, "GOTO ") {
+			continue
+		}
+
+		for _, x := range st.Exprs {
+			extractExprReadVars(x.Expr, catalog, localReads, globalReads)
+		}
+
+		if strings.HasPrefix(upper, "ERROR") && strings.Contains(trimmed, "=>") {
+			continue
+		}
+
+		if m := reSetSplit.FindStringSubmatch(trimmed); m != nil {
+			lhs := strings.TrimSpace(m[1])
+			rhs := m[2]
+			if strings.Contains(lhs, "[") {
+				extractExprReadVars(lhs, catalog, localReads, globalReads)
+			}
+			extractExprReadVars(rhs, catalog, localReads, globalReads)
+			continue
+		}
+
+		if m := reLoopForeachRHS.FindStringSubmatch(trimmed); m != nil {
+			extractExprReadVars(m[1], catalog, localReads, globalReads)
+			continue
+		}
+		if m := reLoopFromRHS.FindStringSubmatch(trimmed); m != nil {
+			extractExprReadVars(m[1], catalog, localReads, globalReads)
+			continue
+		}
+
+		if m := reWrappedWaitFor.FindStringSubmatch(trimmed); m != nil {
+			inner := strings.TrimSpace(m[2])
+			if isActionCallForReads(inner, catalog) {
+				extractActionArgsReads(inner, catalog, localReads, globalReads)
+			} else {
+				extractExprReadVars(inner, catalog, localReads, globalReads)
+			}
+			extractExprReadVars(m[3], catalog, localReads, globalReads)
+			continue
+		}
+		if m := reWrappedCond.FindStringSubmatch(trimmed); m != nil {
+			inner := strings.TrimSpace(m[2])
+			if isActionCallForReads(inner, catalog) {
+				extractActionArgsReads(inner, catalog, localReads, globalReads)
+			} else {
+				extractExprReadVars(inner, catalog, localReads, globalReads)
+			}
+			continue
+		}
+
+		if strings.HasPrefix(upper, "IF ") ||
+			strings.HasPrefix(upper, "ELSE IF ") ||
+			strings.HasPrefix(upper, "LOOP WHILE ") ||
+			strings.HasPrefix(upper, "SWITCH ") ||
+			strings.HasPrefix(upper, "CASE ") ||
+			strings.HasPrefix(upper, "WAIT ") {
+			extractExprReadVars(trimmed, catalog, localReads, globalReads)
+			continue
+		}
+
+		if strings.HasPrefix(upper, "CALL ") {
+			args := reCallStrip.ReplaceAllString(trimmed, "")
+			stripParamsAndExtractReads(args, catalog, localReads, globalReads)
+			continue
+		}
+
+		extractActionArgsReads(trimmed, catalog, localReads, globalReads)
+	}
+
+	return localReads, globalReads
+}
+
+func isActionCallForReads(inner string, catalog ActionCatalog) bool {
+	first, rest, _ := strings.Cut(strings.TrimSpace(inner), " ")
+	if first == "" {
+		return false
+	}
+	if !strings.Contains(first, ".") {
+		return false
+	}
+	if catalog != nil {
+		mod, _, _ := strings.Cut(first, ".")
+		return catalog.HasModule(mod)
+	}
+	if strings.Count(first, ".") >= 2 {
+		return true
+	}
+	restTrim := strings.TrimSpace(rest)
+	if strings.HasPrefix(restTrim, "=") || strings.HasPrefix(restTrim, "<") || strings.HasPrefix(restTrim, ">") ||
+		strings.HasPrefix(restTrim, "+") || strings.HasPrefix(restTrim, "-") || strings.HasPrefix(restTrim, "*") ||
+		strings.HasPrefix(restTrim, "/") {
+		return false
+	}
+	return strings.Contains(restTrim, ":") || strings.Contains(restTrim, "=>")
+}
+
+func extractActionArgsReads(stmt string, catalog ActionCatalog, localReads, globalReads map[string]struct{}) {
+	_, rest, hasArgs := strings.Cut(strings.TrimSpace(stmt), " ")
+	if !hasArgs {
+		return
+	}
+	stripParamsAndExtractReads(rest, catalog, localReads, globalReads)
+}
+
+func stripParamsAndExtractReads(args string, catalog ActionCatalog, localReads, globalReads map[string]struct{}) {
+	cleaned := reSingleQuotedLit.ReplaceAllString(args, "''")
+	cleaned = reOutputBindQuoted.ReplaceAllString(cleaned, " ")
+	cleaned = reOutputBindNamed.ReplaceAllString(cleaned, " ")
+	cleaned = reOutputBindBare.ReplaceAllString(cleaned, " ")
+	cleaned = reParamKeyQuoted.ReplaceAllString(cleaned, " ")
+	cleaned = reParamKeyNamed.ReplaceAllString(cleaned, " ")
+	extractExprReadVars(cleaned, catalog, localReads, globalReads)
+}
+
+func extractExprReadVars(src string, catalog ActionCatalog, localReads, globalReads map[string]struct{}) {
+	t := reSingleQuotedLit.ReplaceAllString(src, "''")
+	if catalog != nil {
+		t = reTripleDot.ReplaceAllStringFunc(t, func(match string) string {
+			mod, _, _ := strings.Cut(match, ".")
+			if catalog.HasModule(mod) {
+				return " "
+			}
+			return match
+		})
+	}
+
+	for i := 0; i < len(t); {
+		r, size := utf8.DecodeRuneInString(t[i:])
+		if !isIdentStart(r) {
+			i += size
+			continue
+		}
+		if i > 0 {
+			pr, _ := utf8.DecodeLastRuneInString(t[:i])
+			if pr == '.' || isIdentCont(pr) {
+				i += size
 				continue
 			}
-			for _, id := range reWordIdent.FindAllString(t, -1) {
-				counts[strings.ToLower(id)]++
+		}
+		start := i
+		i += size
+		for i < len(t) {
+			nr, ns := utf8.DecodeRuneInString(t[i:])
+			if !isIdentCont(nr) {
+				break
+			}
+			i += ns
+		}
+		name := t[start:i]
+
+		// Handle GLOBAL.<Var> explicitly so local subflows can read shared global variables.
+		if strings.EqualFold(name, "GLOBAL") && i < len(t) && t[i] == '.' {
+			j := i + 1
+			if j < len(t) {
+				nr, ns := utf8.DecodeRuneInString(t[j:])
+				if isIdentStart(nr) {
+					vStart := j
+					j += ns
+					for j < len(t) {
+						mr, ms := utf8.DecodeRuneInString(t[j:])
+						if !isIdentCont(mr) {
+							break
+						}
+						j += ms
+					}
+					globalReads[strings.ToLower(t[vStart:j])] = struct{}{}
+					i = j
+					continue
+				}
 			}
 		}
+
+		// Skip function calls `Name(...)`.
+		j := i
+		for j < len(t) && (t[j] == ' ' || t[j] == '\t') {
+			j++
+		}
+		if j < len(t) && t[j] == '(' {
+			continue
+		}
+
+		low := strings.ToLower(name)
+		if isPADKeyword(name) {
+			continue
+		}
+		if _, skip := notVars[low]; skip {
+			continue
+		}
+		localReads[low] = struct{}{}
 	}
-	return counts
 }
 
 func isElseIf(stmt string) bool {
 	return strings.HasPrefix(stmt, "ELSE IF ") || strings.HasPrefix(stmt, "ELSE IF(")
 }
 
-func extractAssignedVars(stmt string) []string {
-	var vars []string
+func extractAssignedVars(stmt string) []assignedVar {
+	var vars []assignedVar
 	if m := reSetVar.FindStringSubmatch(stmt); len(m) == 2 {
-		vars = append(vars, baseVarName(m[1]))
+		vars = append(vars, parseAssignedVar(m[1]))
 	}
 	if m := reLoopForeach.FindStringSubmatch(stmt); len(m) == 2 {
-		vars = append(vars, baseVarName(m[1]))
+		vars = append(vars, parseAssignedVar(m[1]))
 	}
 	if m := reLoopFrom.FindStringSubmatch(stmt); len(m) == 2 {
-		vars = append(vars, baseVarName(m[1]))
+		vars = append(vars, parseAssignedVar(m[1]))
 	}
 	for _, m := range reOutputArrow.FindAllStringSubmatch(stmt, -1) {
 		if len(m) == 2 {
-			vars = append(vars, baseVarName(m[1]))
+			vars = append(vars, parseAssignedVar(m[1]))
 		}
 	}
 	return vars
 }
 
-func baseVarName(raw string) string {
-	s := strings.TrimPrefix(raw, "GLOBAL.")
+func parseAssignedVar(raw string) assignedVar {
+	isGlobal := len(raw) >= len("GLOBAL.") && strings.EqualFold(raw[:len("GLOBAL.")], "GLOBAL.")
+	s := raw
+	if isGlobal {
+		s = raw[len("GLOBAL."):]
+	}
 	if dot := strings.IndexByte(s, '.'); dot >= 0 {
 		s = s[:dot]
 	}
-	return s
+	return assignedVar{name: s, isGlobal: isGlobal}
 }
 
 func extractCallTarget(stmt string) string {

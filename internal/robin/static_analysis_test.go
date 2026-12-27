@@ -147,3 +147,122 @@ func TestAnalyzeFlowCleanFlowProducesZeroFindings(t *testing.T) {
 		t.Fatalf("expected 0 findings on clean flow, got: %+v", findings)
 	}
 }
+
+func hasUnusedFinding(findings []StaticFinding, unit, name string) bool {
+	wantQuoted := `"` + name + `"`
+	for _, f := range findings {
+		if f.RuleID == "unused-variable" && f.Unit == unit && strings.Contains(f.Message, wantQuoted) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestAnalyzeFlowScopeAwareUnusedVariables(t *testing.T) {
+	mainCode := strings.Join([]string{
+		"SET SharedVar TO $'''hello'''",
+		"SET OnlyLocalName TO $'''used-in-main'''",
+		"Logging.LogMessage Message: OnlyLocalName",
+		"CALL SF_Local InUsed: $'''a''' InUnused: $'''b''' OutResult=> IgnoredOut",
+		"CALL SF_Local2 InVal: $'''x'''",
+		"CALL SF_Global",
+		"SET MultiAssign TO $''''''",
+		"SET MultiAssign TO $'''abc'''",
+		"SET MentionedInText TO $'''ok'''",
+		"SET PlainText TO $'''MentionedInText is just literal text'''",
+		"SET InterpUsed TO $'''val'''",
+		"Logging.LogMessage Message: $'''value=%InterpUsed% %GLOBAL.FromLocal%'''",
+		"SET FromLocal TO $'''init'''",
+		"Logging.LogMessage Message: PlainText",
+		"Logging.LogMessage Message: UsedFlowIn",
+		"SET GlobalReadBySub TO $'''g'''",
+	}, "\n")
+
+	localSub := strings.Join([]string{
+		"SET OnlyLocalName TO $'''unused-in-local'''",
+		"SET OutResult TO InUsed",
+		"CALL SF_Helper Out=> Out",
+		"SET x TO GLOBAL.SharedVar",
+		"SET GLOBAL.FromLocal TO x",
+		"SET y TO $'''done'''",
+		"Logging.LogMessage Message: y",
+	}, "\n")
+
+	localSub2 := strings.Join([]string{
+		"SET LocalTmp TO InVal",
+		"Logging.LogMessage Message: LocalTmp",
+		"SET a1 TO 1",
+		"SET a2 TO 2",
+		"SET a3 TO 3",
+		"Logging.LogMessage Message: $'''%a1%%a2%%a3%'''",
+	}, "\n")
+
+	globalSub := strings.Join([]string{
+		"Logging.LogMessage Message: GlobalReadBySub",
+		"SET g1 TO 1",
+		"SET g2 TO 2",
+		"SET g3 TO 3",
+		"Logging.LogMessage Message: $'''%g1%%g2%%g3%'''",
+	}, "\n")
+
+	helperSub := strings.Join([]string{
+		"SET Out TO $'''ok'''",
+		"SET h1 TO 1",
+		"SET h2 TO 2",
+		"SET h3 TO 3",
+		"Logging.LogMessage Message: $'''%h1%%h2%%h3%'''",
+	}, "\n")
+
+	findings := AnalyzeFlow(FlowAnalysisInput{
+		Arguments: []FlowArgInfo{
+			{Name: "UsedFlowIn", Direction: "Input", HasDefaultValue: true},
+			{Name: "UnusedFlowIn", Direction: "Input", HasDefaultValue: true},
+		},
+		Units: []AnalysisUnit{
+			{Name: "Main", IsMain: true, Code: mainCode},
+			{Name: "SF_Local", IsLocal: true, InputParams: []string{"InUsed", "InUnused"}, OutputParams: []string{"OutResult"}, Code: localSub},
+			{Name: "SF_Local2", IsLocal: true, InputParams: []string{"InVal"}, Code: localSub2},
+			{Name: "SF_Global", IsLocal: false, Code: globalSub},
+			{Name: "SF_Helper", IsLocal: true, OutputParams: []string{"Out"}, Code: helperSub},
+		},
+	})
+
+	// Must be flagged:
+	for _, want := range []struct {
+		unit string
+		name string
+	}{
+		{"SF_Local", "OnlyLocalName"}, // Read in Main, NOT in SF_Local.
+		{"Main", "MultiAssign"},       // Assigned twice, never read.
+		{"Main", "IgnoredOut"},        // CALL output never read.
+		{"SF_Local", "Out"},           // CALL output sharing parameter name, never read.
+		{"Main", "MentionedInText"},   // Only appears as plain text inside $'''...'''.
+		{"SF_Local", "InUnused"},      // Unused local subflow input parameter.
+		{"(flow)", "UnusedFlowIn"},    // Unused flow @INPUT argument.
+	} {
+		if !hasUnusedFinding(findings, want.unit, want.name) {
+			t.Errorf("expected unused-variable for %s.%s, got findings: %+v", want.unit, want.name, findings)
+		}
+	}
+
+	// Must NOT be flagged:
+	for _, notWant := range []struct {
+		unit string
+		name string
+	}{
+		{"Main", "OnlyLocalName"},   // Read in Main.
+		{"Main", "SharedVar"},       // Read via GLOBAL.SharedVar in SF_Local.
+		{"Main", "GlobalReadBySub"}, // Read in global SF_Global.
+		{"Main", "InterpUsed"},      // Read inside %InterpUsed% in $'''...'''.
+		{"Main", "PlainText"},       // Read in Logging.LogMessage.
+		{"Main", "FromLocal"},       // Read via %GLOBAL.FromLocal%.
+		{"SF_Local", "OutResult"},   // Output param of SF_Local.
+		{"SF_Local", "InUsed"},      // Read in SET OutResult TO InUsed.
+		{"SF_Helper", "Out"},        // Output param of SF_Helper.
+		{"(flow)", "UsedFlowIn"},    // Read in Main.
+	} {
+		if hasUnusedFinding(findings, notWant.unit, notWant.name) {
+			t.Errorf("did NOT expect unused-variable for %s.%s, got findings: %+v", notWant.unit, notWant.name, findings)
+		}
+	}
+}
