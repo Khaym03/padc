@@ -33,14 +33,17 @@ type ListRequest struct {
 
 // FlowListItem describes a discovered local PAD flow.
 type FlowListItem struct {
-	FlowName     string `json:"flow_name"`
-	FlowID       string `json:"flow_id"`
-	ETag         string `json:"etag,omitempty"`
-	Subflows     int    `json:"subflows"`
-	Arguments    int    `json:"arguments"`
-	Lines        int    `json:"lines"`
-	ScriptSource string `json:"script_source"`
-	ModTime      string `json:"mod_time"`
+	FlowName       string   `json:"flow_name"`
+	FlowID         string   `json:"flow_id"`
+	Kind           string   `json:"kind,omitempty"`
+	TargetFlowID   string   `json:"target_flow_id,omitempty"`
+	TargetSubflows []string `json:"target_subflows,omitempty"`
+	ETag           string   `json:"etag,omitempty"`
+	Subflows       int      `json:"subflows"`
+	Arguments      int      `json:"arguments"`
+	Lines          int      `json:"lines"`
+	ScriptSource   string   `json:"script_source"`
+	ModTime        string   `json:"mod_time"`
 
 	Stamp string `json:"-"` // Changes whenever PAD saves the flow, with finer resolution than ModTime.
 }
@@ -61,14 +64,17 @@ func (s *Service) List(req ListRequest) ([]FlowListItem, error) {
 			argCount = len(snap.PData.Arguments)
 		}
 		item := FlowListItem{
-			FlowName:     snap.FlowName,
-			FlowID:       snap.FlowID,
-			Subflows:     len(parsed.Subflows),
-			Arguments:    argCount,
-			Lines:        countLines(parsed.Raw),
-			ScriptSource: snap.ScriptSource,
-			ModTime:      snap.ModTime.UTC().Format(time.RFC3339),
-			Stamp:        fmt.Sprintf("%d/%s", snap.ModTime.UnixNano(), snap.HashDir),
+			FlowName:       snap.FlowName,
+			FlowID:         snap.FlowID,
+			Kind:           snap.Kind,
+			TargetFlowID:   snap.TargetFlowID,
+			TargetSubflows: snap.TargetSubflows,
+			Subflows:       len(parsed.Subflows),
+			Arguments:      argCount,
+			Lines:          countLines(parsed.Raw),
+			ScriptSource:   snap.ScriptSource,
+			ModTime:        snap.ModTime.UTC().Format(time.RFC3339),
+			Stamp:          fmt.Sprintf("%d/%s", snap.ModTime.UnixNano(), snap.HashDir),
 		}
 		if snap.PData != nil {
 			item.ETag = snap.PData.ETag

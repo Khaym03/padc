@@ -621,3 +621,151 @@ func TestRelativeFlowsDirFallsBackToDefault(t *testing.T) {
 		t.Fatalf("FlowsDir = %q, want absolute default %q", got, want)
 	}
 }
+
+type recHost struct {
+	noHost
+	openedFolder string
+}
+
+func (h *recHost) OpenFolder(path string) error {
+	h.openedFolder = path
+	return nil
+}
+
+func TestDesktopTestLoopIntegration(t *testing.T) {
+	root := t.TempDir()
+	padDir := filepath.Join(root, "pad")
+	scriptsDir := filepath.Join(root, "scripts")
+	resultsDir := filepath.Join(root, "test-results")
+	clip := &clipboard{}
+	host := &recHost{}
+
+	_ = os.MkdirAll(resultsDir, 0o755)
+	cfg := config.Default()
+	cfg.FlowsDir = filepath.Join(root, "flows")
+	cfgPath := filepath.Join(root, "config.toml")
+	if err := config.Save(cfgPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	tcID := "dc2655b1-917f-4e01-ba9a-17bbcb17ea43"
+	writePData := func(id, name, sc string) {
+		raw, _ := json.Marshal(map[string]any{
+			"FlowId": id, "FlowName": name, "SerializedProject": map[string]any{"Script": sc},
+		})
+		dir := filepath.Join(padDir, id, "h1")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "pData"), []byte(base64.StdEncoding.EncodeToString(raw)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writePData(ordersID, "Orders", script)
+	writePData(tcID, "TC_Save", "@@flowname: 'Orders'\n@@subflowname: 'Save'\nExternal.RunTestSubflow FlowId: '"+ordersID+"' SubFlowName: 'Save' ResultScope=> ResultScope\nSET P TO $'''test-results'''\nFile.WriteText File: P TextToWrite: $'''{}''' AppendNewLine: False IfFileExists: File.IfFileExists.Overwrite Encoding: File.FileEncoding.UTF8NoBOM\n")
+
+	var mu sync.Mutex
+	var runEvents []TestRunProgress
+	api, err := New(Options{
+		ConfigPath:      cfgPath,
+		PreferencesPath: filepath.Join(root, "preferences.toml"),
+		Service: service.Options{
+			WorkspaceDirs:         []string{padDir},
+			ScriptsDir:            scriptsDir,
+			TestResultsDir:        resultsDir,
+			GlobalNamesPath:       filepath.Join(root, "names.json"),
+			GlobalConnectionsPath: filepath.Join(root, "conns.json"),
+			Clipboard:             clip,
+			TestLauncher: func(string) error {
+				go func() {
+					time.Sleep(30 * time.Millisecond)
+					_ = os.WriteFile(filepath.Join(resultsDir, "TC_Save.json"),
+						[]byte(`{"test_name":"TC_Save","status":"passed","cases_total":1,"cases_passed":1}`), 0o644)
+				}()
+				return nil
+			},
+		},
+		Emit: func(name string, data any) {
+			if name == EventTestRun {
+				if p, ok := data.(TestRunProgress); ok {
+					mu.Lock()
+					runEvents = append(runEvents, p)
+					mu.Unlock()
+				}
+			}
+		},
+	}, host, NewUpdates(nil, "dev"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Failing result before running
+	if err := os.WriteFile(filepath.Join(resultsDir, "TC_Save.json"),
+		[]byte(`{"test_name":"TC_Save","status":"failed","failed_case":"case_1","error_message":"bad value"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldT := time.Now().Add(-1 * time.Minute)
+	_ = os.Chtimes(filepath.Join(resultsDir, "TC_Save.json"), oldT, oldT)
+
+	api.Refresh()
+	snap := api.Start().Snapshot
+	if len(snap.Detected) != 1 || snap.Detected[0].ID != ordersID {
+		t.Fatalf("expected only normal flow in Detected (test case excluded), got %+v", snap.Detected)
+	}
+
+	if _, err := api.AddFlow(ordersID, ""); err != nil {
+		t.Fatal(err)
+	}
+	fl := api.Start().Snapshot.Flows[0]
+	if len(fl.Tests) != 1 || fl.TestsFailed != 1 {
+		t.Fatalf("expected 1 failed test attached to flow, got tests=%+v failed=%d", fl.Tests, fl.TestsFailed)
+	}
+
+	// CopyTestFailurePrompt
+	fp, err := api.CopyTestFailurePrompt(fl.Name, tcID)
+	if err != nil || !fp.Copied || !strings.Contains(clip.text, "bad value") {
+		t.Fatalf("CopyTestFailurePrompt: err=%v fp=%+v", err, fp)
+	}
+
+	// ScaffoldFlowTest
+	scaf, err := api.ScaffoldFlowTest(fl.Name, "Save")
+	if err != nil || !scaf.Copied || scaf.CheckErrors != 0 {
+		t.Fatalf("ScaffoldFlowTest: err=%v scaf=%+v", err, scaf)
+	}
+
+	// CopyWriteTestPrompt
+	wp, err := api.CopyWriteTestPrompt(fl.Name, "Save")
+	if err != nil || !wp.Copied || !strings.Contains(clip.text, ".ToString()") {
+		t.Fatalf("CopyWriteTestPrompt: err=%v wp=%+v", err, wp)
+	}
+
+	// ValidateTestClipboard
+	val, err := api.ValidateTestClipboard("```robin\n"+scaf.Robin+"```", true)
+	if err != nil || !val.Valid || !val.Copied || !val.HasReporter {
+		t.Fatalf("ValidateTestClipboard: err=%v val=%+v", err, val)
+	}
+
+	// OpenTestGifFolder
+	gifDir := filepath.Join(scriptsDir, tcID, "Runs", "r1", "Binaries")
+	_ = os.MkdirAll(gifDir, 0o755)
+	gifPath := filepath.Join(gifDir, "err.gif")
+	_ = os.WriteFile(gifPath, []byte("GIF89a"), 0o644)
+	if err := api.OpenTestGifFolder(gifPath); err != nil || host.openedFolder != gifDir {
+		t.Fatalf("OpenTestGifFolder: err=%v opened=%q", err, host.openedFolder)
+	}
+
+	// RunFlowTests
+	rep, err := api.RunFlowTests(context.Background(), fl.Name, "")
+	if err != nil || !rep.Passed || rep.PassedCount != 1 {
+		t.Fatalf("RunFlowTests: err=%v rep=%+v", err, rep)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(runEvents) < 2 || !runEvents[0].Running || runEvents[len(runEvents)-1].Running {
+		t.Fatalf("unexpected run events: %+v", runEvents)
+	}
+	if api.Start().Snapshot.Flows[0].TestsFailed != 0 {
+		t.Fatalf("expected snapshot refreshed with 0 failed tests")
+	}
+}

@@ -20,6 +20,7 @@ type ContextInput struct {
 	FlowName              string
 	FlowID                string
 	SummaryMarkdown       string
+	TestsMarkdown         string
 	SubflowScope          string // "global" or "local"; adds the matching rule for new subflows.
 	Files                 []ContextFile
 	IncludeResponseFormat bool
@@ -153,6 +154,12 @@ func (idx *Index) BuildContext(in ContextInput) ContextPack {
 	if summary := strings.TrimSpace(in.SummaryMarkdown); summary != "" {
 		b.WriteString("## Project Grounding (`flow.summary.md`)\n\n")
 		b.WriteString(summary)
+		b.WriteString("\n\n")
+	}
+
+	if testsMD := strings.TrimSpace(in.TestsMarkdown); testsMD != "" {
+		b.WriteString("## Existing PAD Test Cases\n\n")
+		b.WriteString(testsMD)
 		b.WriteString("\n\n")
 	}
 

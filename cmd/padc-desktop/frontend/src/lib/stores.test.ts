@@ -67,6 +67,19 @@ describe("snapshots", () => {
     expect(currentFlow(undefined, "f")).toBeUndefined()
     expect(currentFlow([], "f")).toBeUndefined()
   })
+
+  it("defaults nullish flow tests and testsFailed", () => {
+    const base = useData.getState().snapshot
+    const nextRev = base.revision + 5
+    useData.getState().setSnapshot({
+      ...base,
+      revision: nextRev,
+      flows: [{ name: "f", id: "1", dir: "", description: "", inPad: true, state: "SYNCED", pending: 0, errors: 0, warnings: 0, steps: [], diagnostics: [], tests: null as unknown as Flow["tests"], testsFailed: undefined as unknown as number }],
+    })
+    const fl = useData.getState().snapshot.flows[0]
+    expect(fl.tests).toEqual([])
+    expect(fl.testsFailed).toBe(0)
+  })
 })
 
 describe("steps", () => {

@@ -17,7 +17,16 @@ const (
 	EventSnapshot = "padc:snapshot" // Payload: Snapshot.
 	EventUpdate   = "padc:update"   // Payload: UpdateStatus.
 	EventHotkey   = "padc:hotkey"   // Global copy-next hotkey pressed.
+	EventTestRun  = "padc:test-run" // Payload: TestRunProgress.
 )
+
+// TestRunProgress reports start/finish of a PAD test run triggered from the desktop app.
+type TestRunProgress struct {
+	Flow    string                 `json:"flow"`
+	TestID  string                 `json:"testId,omitempty"`
+	Running bool                   `json:"running"`
+	Report  *service.TestRunReport `json:"report,omitempty"`
+}
 
 // HotkeyStatus reports whether the global copy-next hotkey is available and armed.
 type HotkeyStatus struct {
@@ -40,17 +49,19 @@ type Snapshot struct {
 
 // Flow is one exported flow with the ordered steps to apply in PAD.
 type Flow struct {
-	Name        string             `json:"name"`
-	ID          string             `json:"id"`
-	Dir         string             `json:"dir"`
-	Description string             `json:"description"`
-	InPAD       bool               `json:"inPad"` // PAD still has it in its local cache.
-	State       service.UnitState  `json:"state"`
-	Pending     int                `json:"pending"`
-	Errors      int                `json:"errors"`
-	Warnings    int                `json:"warnings"`
-	Steps       []Step             `json:"steps"`
-	Diagnostics []robin.Diagnostic `json:"diagnostics"`
+	Name        string                 `json:"name"`
+	ID          string                 `json:"id"`
+	Dir         string                 `json:"dir"`
+	Description string                 `json:"description"`
+	InPAD       bool                   `json:"inPad"` // PAD still has it in its local cache.
+	State       service.UnitState      `json:"state"`
+	Pending     int                    `json:"pending"`
+	Errors      int                    `json:"errors"`
+	Warnings    int                    `json:"warnings"`
+	Steps       []Step                 `json:"steps"`
+	Diagnostics []robin.Diagnostic     `json:"diagnostics"`
+	Tests       []service.TestCaseInfo `json:"tests"`
+	TestsFailed int                    `json:"testsFailed"`
 }
 
 // Step is one thing to apply in PAD: a variable, a subflow, or Main.

@@ -1,8 +1,8 @@
 import { create } from "zustand"
 
-import type { Bootstrap, Field, Flow, HotkeyStatus, Preferences, Snapshot, Step, UpdateStatus } from "./api"
+import type { Bootstrap, Field, Flow, HotkeyStatus, Preferences, Snapshot, Step, TestRunProgress, UpdateStatus } from "./api"
 
-export type Screen = "flow" | "check" | "actions" | "connections" | "settings"
+export type Screen = "flow" | "tests" | "check" | "actions" | "connections" | "settings"
 
 /** What Go last reported. The UI never computes states: it replaces this whole and draws it. */
 interface DataStore {
@@ -28,6 +28,8 @@ function normalizeSnapshot(s: Snapshot): Snapshot {
         fields: st.fields ?? [],
       })),
       diagnostics: f.diagnostics ?? [],
+      tests: f.tests ?? [],
+      testsFailed: f.testsFailed ?? 0,
     })),
     detected: s.detected ?? [],
     connections: s.connections ?? [],
@@ -68,6 +70,8 @@ export const useData = create<DataStore>()((set) => ({
 }))
 
 export const useUpdate = create<UpdateStatus>()(() => ({ state: "idle", percent: 0 }))
+
+export const useTestRun = create<TestRunProgress>()(() => ({ flow: "", running: false }))
 
 export interface ClipboardItem {
   flow: string

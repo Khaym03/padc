@@ -311,23 +311,29 @@ func ParseAction(s string) ParsedAction {
 			for nsStart > 0 && isASCIIWord(rest[nsStart-1]) {
 				nsStart--
 			}
-			if nsStart < nsEnd && (nsStart == 0 || rest[nsStart-1] == ' ' || rest[nsStart-1] == '\t') {
-				// Scan forward for target var token.
-				vsStart := i + 2
-				if vsStart < len(rest) && (rest[vsStart] == ' ' || rest[vsStart] == '\t') {
-					vsStart++
+			if nsStart < nsEnd {
+				spanStart := nsStart
+				if spanStart > 0 && rest[spanStart-1] == '@' {
+					spanStart--
 				}
-				vsEnd := vsStart
-				for vsEnd < len(rest) && isASCIIWord(rest[vsEnd]) {
-					vsEnd++
-				}
-				if vsEnd > vsStart {
-					outputs = append(outputs, ActionOutput{
-						Name: rest[nsStart:nsEnd],
-						Var:  rest[vsStart:vsEnd],
-					})
-					outSpans = append(outSpans, span{start: nsStart, end: vsEnd})
-					i = vsEnd - 1
+				if spanStart == 0 || rest[spanStart-1] == ' ' || rest[spanStart-1] == '\t' {
+					// Scan forward for target var token.
+					vsStart := i + 2
+					if vsStart < len(rest) && (rest[vsStart] == ' ' || rest[vsStart] == '\t') {
+						vsStart++
+					}
+					vsEnd := vsStart
+					for vsEnd < len(rest) && isASCIIWord(rest[vsEnd]) {
+						vsEnd++
+					}
+					if vsEnd > vsStart {
+						outputs = append(outputs, ActionOutput{
+							Name: rest[nsStart:nsEnd],
+							Var:  rest[vsStart:vsEnd],
+						})
+						outSpans = append(outSpans, span{start: spanStart, end: vsEnd})
+						i = vsEnd - 1
+					}
 				}
 			}
 		}
@@ -392,7 +398,14 @@ func ParseAction(s string) ParsedAction {
 			for nsStart > 0 && isASCIIWord(noOut[nsStart-1]) {
 				nsStart--
 			}
-			if nsStart == nsEnd || (nsStart > 0 && noOut[nsStart-1] != ' ' && noOut[nsStart-1] != '\t') {
+			if nsStart == nsEnd {
+				continue
+			}
+			markStart := nsStart
+			if markStart > 0 && noOut[markStart-1] == '@' {
+				markStart--
+			}
+			if markStart > 0 && noOut[markStart-1] != ' ' && noOut[markStart-1] != '\t' {
 				continue
 			}
 			valStart := i + 1
@@ -403,7 +416,7 @@ func ParseAction(s string) ParsedAction {
 				continue
 			}
 			marks = append(marks, mark{
-				start: nsStart,
+				start: markStart,
 				end:   valStart,
 				name:  noOut[nsStart:nsEnd],
 			})

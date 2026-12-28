@@ -56,7 +56,10 @@ type Options struct {
 	KBCacheDir            string
 	KBBaseURL             string
 	Clipboard             Clipboard
-	SubflowScope          string // Scope suggested for new subflows; defaults to config.ScopeGlobal
+	SubflowScope          string                        // Scope suggested for new subflows; defaults to config.ScopeGlobal
+	ScriptsDir            string                        // Optional override for PAD Console\Scripts
+	TestResultsDir        string                        // Optional override for ~/.padc/test-results
+	TestLauncher          func(workflowID string) error // Optional override for launching ms-powerautomate://
 }
 
 // DefaultOptions returns standard Options pointing at the local PAD directories and %USERPROFILE%\.padc.
@@ -70,6 +73,7 @@ func DefaultOptions() Options {
 		LocalConnectionsPath:  DefaultLocalConnectionsFile,
 		KBCacheDir:            kb.DefaultCacheDir(),
 		Clipboard:             nativeClipboard{},
+		TestResultsDir:        workspace.DefaultTestResultsDir(),
 	}
 }
 
@@ -120,6 +124,41 @@ func (s *Service) effectiveFlowsDir(override string) string {
 		return override
 	}
 	return s.opts.FlowsDir
+}
+
+func (s *Service) effectiveScriptsDir(override string) string {
+	if strings.TrimSpace(override) != "" {
+		return override
+	}
+	if strings.TrimSpace(s.opts.ScriptsDir) != "" {
+		return s.opts.ScriptsDir
+	}
+	if d, err := workspace.DefaultScriptsDir(); err == nil {
+		return d
+	}
+	return ""
+}
+
+func (s *Service) effectiveTestResultsDir(override string) string {
+	if strings.TrimSpace(override) != "" {
+		return override
+	}
+	if strings.TrimSpace(s.opts.TestResultsDir) != "" {
+		return s.opts.TestResultsDir
+	}
+	return workspace.DefaultTestResultsDir()
+}
+
+// TestResultsDir returns the local directory where padc-instrumented PAD test cases write JSON results.
+func (s *Service) TestResultsDir() string {
+	return s.effectiveTestResultsDir("")
+}
+
+func (s *Service) launchWorkflow(workflowID string) error {
+	if s.opts.TestLauncher != nil {
+		return s.opts.TestLauncher(workflowID)
+	}
+	return launchPADWorkflow(workflowID)
 }
 
 func (s *Service) searchDirs() ([]string, error) {

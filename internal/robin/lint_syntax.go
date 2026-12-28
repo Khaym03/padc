@@ -305,12 +305,12 @@ func CheckUnit(text string, catalog ActionCatalog, opts CheckOptions) CheckUnitR
 						fmt.Sprintf("annotation %s may block pasting SharePoint HttpRequest", tok),
 						"use only @@dataset and @@connectionDisplayName")
 				}
-			} else if tokLow != "@@copilotgeneratedaction" {
+			} else if tokLow != "@@copilotgeneratedaction" && tokLow != "@@flowname" && tokLow != "@@subflowname" {
 				add(LayerSyntax, st.Line, "unsupported-annotation",
 					fmt.Sprintf("%s lines drop the whole paste (only @@copilotGeneratedAction is confirmed to paste)", tok),
 					"remove the annotation line")
 			}
-			if opts.AllowCloudConnectors {
+			if opts.AllowCloudConnectors || tokLow == "@@flowname" || tokLow == "@@subflowname" {
 				nextIdx := k + 1
 				for nextIdx < len(scan.Statements) && !scan.Statements[nextIdx].Comment && strings.HasPrefix(scan.Statements[nextIdx].Bare, "@@") {
 					nextIdx++
@@ -572,6 +572,17 @@ func CheckUnit(text string, catalog ActionCatalog, opts CheckOptions) CheckUnitR
 		pa := ParseAction(s)
 		if opts.AllowCloudConnectors && strings.EqualFold(pa.ID, "External.InvokeCloudConnector") {
 			lastAction = &ActionSpec{ActionID: pa.ID, Module: "External"}
+			for _, o := range pa.Outputs {
+				varName(st.Line, o.Var, "output variable")
+			}
+			reservedIn(st.Line, strings.TrimPrefix(s, pa.ID), "")
+			continue
+		}
+		if strings.EqualFold(pa.ID, "External.RunTestSubflow") || strings.EqualFold(pa.ID, "External.RunTestFlow") {
+			lastAction = &ActionSpec{ActionID: pa.ID, Module: "External"}
+			for _, a := range pa.Args {
+				usesIn(st.Line, a.Value)
+			}
 			for _, o := range pa.Outputs {
 				varName(st.Line, o.Var, "output variable")
 			}
