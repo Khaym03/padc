@@ -149,6 +149,11 @@ func (s *Service) effectiveTestResultsDir(override string) string {
 	return workspace.DefaultTestResultsDir()
 }
 
+// TestResultsDir returns the local directory where padc-instrumented PAD test cases write JSON results.
+func (s *Service) TestResultsDir() string {
+	return s.effectiveTestResultsDir("")
+}
+
 func (s *Service) launchWorkflow(workflowID string) error {
 	if s.opts.TestLauncher != nil {
 		return s.opts.TestLauncher(workflowID)

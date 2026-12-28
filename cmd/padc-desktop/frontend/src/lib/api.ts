@@ -74,6 +74,120 @@ export interface Diagnostic {
   snippet?: string
 }
 
+export interface LocalRunInfo {
+  run_id: string
+  dir: string
+  mod_time: string
+  started_at: string
+  error_gif_path?: string
+}
+
+export interface TestResultFile {
+  schema_version?: number
+  test_name: string
+  test_id?: string
+  target_flow_id?: string
+  status: string
+  passed: boolean
+  cases_total?: number
+  cases_passed?: number
+  failed_case?: string
+  error_message?: string
+  duration_sec?: number
+  finished_at?: string
+  file_path?: string
+}
+
+export interface TestSubflowCall {
+  line: number
+  action_id: string
+  flow_id: string
+  flow_name?: string
+  subflow_name?: string
+}
+
+export type TestStatus = "passed" | "failed" | "passed_inferred" | "never_run" | "triggered" | "timeout" | "error"
+
+export interface TestCaseInfo {
+  test_name: string
+  test_id: string
+  target_flow_id?: string
+  target_flow_name?: string
+  target_subflows?: string[]
+  missing_subflows?: string[]
+  lines: number
+  mod_time: string
+  has_reporter: boolean
+  status: TestStatus
+  status_source: string
+  latest_result?: TestResultFile
+  latest_run?: LocalRunInfo
+}
+
+export interface TestRunOutcome {
+  test_name: string
+  test_id: string
+  target_flow_id?: string
+  status: TestStatus
+  status_source: string
+  duration_sec?: number
+  result?: TestResultFile
+  run?: LocalRunInfo
+  error?: string
+  hint?: string
+}
+
+export interface TestRunReport {
+  results_dir: string
+  passed: boolean
+  total: number
+  passed_count: number
+  failed_count: number
+  timeout_count: number
+  triggered_count: number
+  results: TestRunOutcome[]
+}
+
+export interface TestScaffoldResult {
+  test_name: string
+  flow_name: string
+  flow_id: string
+  subflow_name: string
+  results_dir: string
+  result_path: string
+  robin: string
+  copied: boolean
+  input_params?: string[]
+  output_params?: string[]
+  check_errors: number
+  diagnostics?: Diagnostic[]
+}
+
+export interface TestPromptResult {
+  title: string
+  prompt: string
+  copied: boolean
+  bytes: number
+}
+
+export interface TestValidationResult {
+  code: string
+  valid: boolean
+  error_count: number
+  warning_count: number
+  has_reporter: boolean
+  copied: boolean
+  calls?: TestSubflowCall[]
+  diagnostics?: Diagnostic[]
+}
+
+export interface TestRunProgress {
+  flow: string
+  testId?: string
+  running: boolean
+  report?: TestRunReport
+}
+
 export interface Flow {
   name: string
   id: string
@@ -86,6 +200,8 @@ export interface Flow {
   warnings: number
   steps: Step[]
   diagnostics: Diagnostic[]
+  tests: TestCaseInfo[]
+  testsFailed: number
 }
 
 export interface DetectedFlow {
@@ -215,6 +331,12 @@ export const api = {
   restartToUpdate: () => call<void>("RestartToUpdate"),
   openReleases: () => call<void>("OpenReleases"),
   setHotkey: (enabled: boolean) => call<HotkeyStatus>("SetHotkey", enabled),
+  runFlowTests: (flow: string, testId: string) => call<TestRunReport>("RunFlowTests", flow, testId),
+  scaffoldFlowTest: (flow: string, subflow: string) => call<TestScaffoldResult>("ScaffoldFlowTest", flow, subflow),
+  copyTestFailurePrompt: (flow: string, testId: string) => call<TestPromptResult>("CopyTestFailurePrompt", flow, testId),
+  copyWriteTestPrompt: (flow: string, subflow: string) => call<TestPromptResult>("CopyWriteTestPrompt", flow, subflow),
+  validateTestClipboard: (text: string, copyClean: boolean) => call<TestValidationResult>("ValidateTestClipboard", text, copyClean),
+  openTestGifFolder: (gifPath: string) => call<void>("OpenTestGifFolder", gifPath),
 }
 
 export function onSnapshot(fn: (s: Snapshot) => void) {
@@ -227,6 +349,10 @@ export function onUpdate(fn: (s: UpdateStatus) => void) {
 
 export function onHotkey(fn: () => void) {
   return Events.On("padc:hotkey", () => fn())
+}
+
+export function onTestRun(fn: (p: TestRunProgress) => void) {
+  return Events.On("padc:test-run", (e) => fn(e.data as TestRunProgress))
 }
 
 /** Wails rejects with an Error whose message may be JSON; show only the readable part. */

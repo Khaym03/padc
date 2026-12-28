@@ -334,3 +334,74 @@ func (a *API) RestartToUpdate(ctx context.Context) error { return a.updates.rest
 
 // OpenReleases opens the downloads page.
 func (a *API) OpenReleases() error { return a.host.OpenURL(ReleasesURL) }
+
+// RunFlowTests launches one PAD test case (when testID is non-empty) or every test linked to flow,
+// waits for local results, refreshes the snapshot, and broadcasts EventTestRun progress events.
+func (a *API) RunFlowTests(ctx context.Context, flow, testID string) (service.TestRunReport, error) {
+	target := strings.TrimSpace(testID)
+	if target == "" {
+		target = flow
+		for _, f := range a.engine.current().Flows {
+			if strings.EqualFold(f.Name, flow) && f.ID != "" {
+				target = f.ID
+				break
+			}
+		}
+	}
+	a.engine.opts.Emit(EventTestRun, TestRunProgress{Flow: flow, TestID: testID, Running: true})
+	rep, err := a.engine.service().RunTests(ctx, service.TestRunRequest{
+		Target: target,
+		Wait:   true,
+	})
+	a.engine.refresh()
+	if err != nil {
+		a.engine.opts.Emit(EventTestRun, TestRunProgress{Flow: flow, TestID: testID, Running: false})
+		return service.TestRunReport{}, err
+	}
+	a.engine.opts.Emit(EventTestRun, TestRunProgress{Flow: flow, TestID: testID, Running: false, Report: &rep})
+	return rep, nil
+}
+
+// ScaffoldFlowTest generates a paste-ready PAD Test Case Robin script for subflow and copies it.
+func (a *API) ScaffoldFlowTest(flow, subflow string) (service.TestScaffoldResult, error) {
+	return a.engine.service().ScaffoldTest(service.TestScaffoldRequest{
+		Flow:    flow,
+		Subflow: subflow,
+		Clip:    true,
+	})
+}
+
+// CopyTestFailurePrompt builds and copies a browser-AI prompt for a failing PAD test case.
+func (a *API) CopyTestFailurePrompt(flow, testID string) (service.TestPromptResult, error) {
+	return a.engine.service().BuildFailurePrompt(service.TestFailurePromptRequest{
+		Flow:   flow,
+		TestID: testID,
+		Clip:   true,
+	})
+}
+
+// CopyWriteTestPrompt builds and copies a browser-AI prompt asking an AI to write tests for subflow.
+func (a *API) CopyWriteTestPrompt(flow, subflow string) (service.TestPromptResult, error) {
+	return a.engine.service().BuildWriteTestPrompt(service.TestWritePromptRequest{
+		Flow:    flow,
+		Subflow: subflow,
+		Clip:    true,
+	})
+}
+
+// ValidateTestClipboard validates Classic Robin test code (or a Markdown AI reply) and optionally copies clean Robin.
+func (a *API) ValidateTestClipboard(text string, copyClean bool) (service.TestValidationResult, error) {
+	return a.engine.service().ValidateTestCode(text, copyClean)
+}
+
+// OpenTestGifFolder opens the folder containing a PAD test failure GIF screenshot.
+func (a *API) OpenTestGifFolder(gifPath string) error {
+	p := strings.TrimSpace(gifPath)
+	if p == "" {
+		return errors.New("no error GIF path available")
+	}
+	if _, err := os.Stat(p); err != nil {
+		return err
+	}
+	return a.host.OpenFolder(filepath.Dir(p))
+}

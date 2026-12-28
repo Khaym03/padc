@@ -20,6 +20,7 @@ import (
 	"github.com/Khaym03/padc/internal/service"
 	"github.com/Khaym03/padc/internal/steps"
 	"github.com/Khaym03/padc/internal/watcher"
+	"github.com/Khaym03/padc/internal/workspace"
 )
 
 var kindNames = map[steps.Kind]string{
@@ -260,6 +261,12 @@ func (e *engine) watch(ctx context.Context) {
 	if err != nil {
 		dirs = nil
 	}
+	watchDirs := append(slices.Clone(dirs), flowsDir)
+	if resDir := svc.TestResultsDir(); resDir != "" {
+		if err := os.MkdirAll(resDir, 0o755); err == nil {
+			watchDirs = append(watchDirs, resDir)
+		}
+	}
 
 	// Read while the watcher attaches, and once more after: a change made in between would trigger
 	// no event. Refreshing without changes publishes nothing.
@@ -272,7 +279,7 @@ func (e *engine) watch(ctx context.Context) {
 			e.refresh()
 		}
 	})
-	_ = watcher.WatchMulti(ctx, append(slices.Clone(dirs), flowsDir), debounce, e.refresh)
+	_ = watcher.WatchMulti(ctx, watchDirs, debounce, e.refresh)
 	first.Wait()
 }
 
@@ -429,14 +436,44 @@ func (e *engine) compute(svc *service.Service) (Snapshot, []steps.Flow) {
 		}
 	}
 
+	testsByID := make(map[string][]service.TestCaseInfo)
+	testsByName := make(map[string][]service.TestCaseInfo)
+	if trep, err := svc.ListTests(service.TestListRequest{}); err == nil {
+		for _, tc := range trep.Tests {
+			if id := strings.ToLower(strings.TrimSpace(tc.TargetFlowID)); id != "" {
+				testsByID[id] = append(testsByID[id], tc)
+			}
+			if name := strings.ToLower(strings.TrimSpace(tc.TargetFlowName)); name != "" {
+				testsByName[name] = append(testsByName[name], tc)
+			}
+		}
+	}
+
 	flows := steps.Build(&status, check, ioRep)
 	for _, f := range flows {
 		_, inPAD := liveByID[strings.ToLower(f.FlowID)]
-		snap.Flows = append(snap.Flows, flowView(f, inPAD, diagnosticsFor(check, f.FlowDir)))
+		fv := flowView(f, inPAD, diagnosticsFor(check, f.FlowDir))
+		matched := testsByID[strings.ToLower(strings.TrimSpace(f.FlowID))]
+		if len(matched) == 0 {
+			matched = testsByName[strings.ToLower(strings.TrimSpace(f.FlowName))]
+		}
+		if matched == nil {
+			matched = []service.TestCaseInfo{}
+		}
+		fv.Tests = matched
+		for _, tc := range matched {
+			if tc.Status == service.TestStatusFailed {
+				fv.TestsFailed++
+			}
+		}
+		snap.Flows = append(snap.Flows, fv)
 	}
 
 	slices.SortStableFunc(live, func(a, b service.FlowListItem) int { return strings.Compare(b.ModTime, a.ModTime) })
 	for _, item := range live {
+		if item.Kind == workspace.KindTestCase {
+			continue
+		}
 		snap.Detected = append(snap.Detected, DetectedFlow{
 			ID:       item.FlowID,
 			Name:     item.FlowName,
@@ -508,6 +545,7 @@ func flowView(f steps.Flow, inPAD bool, diags []robin.Diagnostic) Flow {
 		Warnings:    f.WarningCount,
 		Steps:       make([]Step, 0, len(f.Steps)),
 		Diagnostics: diags,
+		Tests:       []service.TestCaseInfo{},
 	}
 	for _, s := range f.Steps {
 		sv := Step{

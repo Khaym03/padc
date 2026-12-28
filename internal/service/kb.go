@@ -209,11 +209,21 @@ func (s *Service) BuildContext(req ContextRequest) (ContextReport, error) {
 		files = append(files, unitFiles...)
 	}
 
+	testsFilter := flowID
+	if testsFilter == "" {
+		testsFilter = flowName
+	}
+	testsMD := ""
+	if trep, err := s.ListTests(TestListRequest{Filter: testsFilter, OutDir: outDir}); err == nil && len(trep.Tests) > 0 {
+		testsMD = formatTestsMarkdown(trep.Tests)
+	}
+
 	pack := idx.BuildContext(kb.ContextInput{
 		FlowName:              flowName,
 		FlowID:                flowID,
 		Modules:               modules,
 		SummaryMarkdown:       summaryMD,
+		TestsMarkdown:         testsMD,
 		SubflowScope:          s.opts.SubflowScope,
 		Files:                 files,
 		IncludeResponseFormat: req.IncludeResponseFormat,

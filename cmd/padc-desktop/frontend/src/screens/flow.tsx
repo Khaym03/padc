@@ -14,7 +14,9 @@ import {
   FolderOpen,
   GraduationCap,
   Keyboard,
+  Loader2,
   Pencil,
+  Play,
   RefreshCw,
   Sparkles,
 } from "lucide-react"
@@ -48,6 +50,7 @@ import {
   nextStep,
   stepStatus,
   useData,
+  useTestRun,
   useUI,
   type ClipboardItem,
 } from "@/lib/stores"
@@ -80,9 +83,74 @@ export function FlowScreen() {
     <div className="flex min-h-0 flex-1 flex-col">
       {compact ? <CompactStepBar flow={flow} selected={step} /> : <FlowToolbar flow={flow} />}
       <ClipboardBanner flow={flow} activeStep={step} />
+      <SyncedTestsBanner flow={flow} compact={compact} />
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         {!compact && <StepList flow={flow} selected={step} />}
         {step && <StepDetail key={step.key} flow={flow} step={step} compact={compact} />}
+      </div>
+    </div>
+  )
+}
+
+function SyncedTestsBanner({ flow, compact }: { flow: Flow; compact: boolean }) {
+  const t = useT()
+  const testRun = useTestRun()
+  const tests = flow.tests ?? []
+  if (flow.pending !== 0 || tests.length === 0) return null
+
+  const running = testRun.running && testRun.flow === flow.name
+  const failed = flow.testsFailed ?? 0
+  const firstFailed = tests.find((tc) => tc.status === "failed" || tc.status === "error" || tc.status === "timeout")
+
+  const runAll = async () => {
+    try {
+      const rep = await api.runFlowTests(flow.name, "")
+      toast[rep.passed ? "success" : "error"](
+        t("tests.runDone", { passed: rep.passed_count, failed: rep.failed_count + rep.timeout_count }),
+      )
+    } catch (err) {
+      toast.error(t("error.generic"), { description: errorText(err) })
+    }
+  }
+
+  const copyFailure = async () => {
+    if (!firstFailed) return
+    try {
+      await api.copyTestFailurePrompt(flow.name, firstFailed.test_id)
+      toast.success(t("tests.copyFailure.done"))
+    } catch (err) {
+      toast.error(t("error.copy"), { description: errorText(err) })
+    }
+  }
+
+  return (
+    <div
+      className={cn(
+        "flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5 text-xs",
+        failed > 0 ? "bg-destructive/10 border-destructive/30" : "bg-applied/10 border-applied/30",
+      )}
+    >
+      <span className={cn("font-medium", failed > 0 ? "text-destructive" : "text-applied")}>
+        {failed > 0
+          ? t("tests.banner.failed", { failed, total: tests.length })
+          : t("tests.banner.ready", { n: tests.length })}
+      </span>
+      <div className="ml-auto flex items-center gap-1.5">
+        <Button size="sm" variant="secondary" className="h-6 px-2 text-xs" disabled={running} onClick={() => void runAll()}>
+          {running ? <Loader2 className="size-3! animate-spin" /> : <Play className="size-3!" />}
+          {running ? t("tests.running") : t("tests.banner.run")}
+        </Button>
+        {failed > 0 && firstFailed && !compact && (
+          <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={() => void copyFailure()}>
+            <Sparkles className="size-3!" />
+            {t("tests.copyFailure")}
+          </Button>
+        )}
+        {!compact && (
+          <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => useUI.getState().go("tests")}>
+            {t("tests.banner.open")}
+          </Button>
+        )}
       </div>
     </div>
   )

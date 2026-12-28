@@ -23,10 +23,10 @@ const (
 	TestStatusTimeout        = "timeout"
 	TestStatusError          = "error"
 
-	TestSourceResultJSON   = "test_result_json"
-	TestSourceRunsGif      = "pad_runs_gif"
-	TestSourceRunsHeur     = "pad_runs_heuristic"
-	TestSourceNone         = "none"
+	TestSourceResultJSON = "test_result_json"
+	TestSourceRunsGif    = "pad_runs_gif"
+	TestSourceRunsHeur   = "pad_runs_heuristic"
+	TestSourceNone       = "none"
 )
 
 const (
@@ -116,15 +116,15 @@ type TestScaffoldRequest struct {
 
 // TestScaffoldResult contains the generated Robin test case script and validation summary.
 type TestScaffoldResult struct {
-	TestName     string   `json:"test_name"`
-	FlowName     string   `json:"flow_name"`
-	FlowID       string   `json:"flow_id"`
-	SubflowName  string   `json:"subflow_name"`
-	ResultsDir   string   `json:"results_dir"`
-	ResultPath   string   `json:"result_path"`
-	Robin        string   `json:"robin"`
-	Copied       bool     `json:"copied"`
-	InputParams  []string `json:"input_params,omitempty"`
+	TestName     string             `json:"test_name"`
+	FlowName     string             `json:"flow_name"`
+	FlowID       string             `json:"flow_id"`
+	SubflowName  string             `json:"subflow_name"`
+	ResultsDir   string             `json:"results_dir"`
+	ResultPath   string             `json:"result_path"`
+	Robin        string             `json:"robin"`
+	Copied       bool               `json:"copied"`
+	InputParams  []string           `json:"input_params,omitempty"`
 	OutputParams []string           `json:"output_params,omitempty"`
 	CheckErrors  int                `json:"check_errors"`
 	Diagnostics  []robin.Diagnostic `json:"diagnostics,omitempty"`

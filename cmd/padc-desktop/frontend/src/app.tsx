@@ -4,14 +4,15 @@ import { Toaster } from "sonner"
 
 import { Nav } from "@/components/nav"
 import { TitleBar } from "@/components/title-bar"
-import { api, errorText, onHotkey, onSnapshot, onUpdate, type Theme } from "@/lib/api"
+import { api, errorText, onHotkey, onSnapshot, onTestRun, onUpdate, type Theme } from "@/lib/api"
 import { handleGlobalHotkey } from "@/lib/copy"
-import { useData, useUI, useUpdate } from "@/lib/stores"
+import { useData, useTestRun, useUI, useUpdate } from "@/lib/stores"
 import { ActionsScreen } from "@/screens/actions"
 import { CheckScreen } from "@/screens/check"
 import { ConnectionsScreen } from "@/screens/connections"
 import { FlowScreen } from "@/screens/flow"
 import { SettingsScreen } from "@/screens/settings"
+import { TestsScreen } from "@/screens/tests"
 import { Wizard } from "@/screens/wizard"
 
 function useBackend() {
@@ -21,6 +22,7 @@ function useBackend() {
     const offSnapshot = onSnapshot(useData.getState().setSnapshot)
     const offUpdate = onUpdate((s) => useUpdate.setState(s, true))
     const offHotkey = onHotkey(() => void handleGlobalHotkey())
+    const offTestRun = onTestRun((p) => useTestRun.setState(p, true))
     api
       .start()
       .then((b) => {
@@ -32,6 +34,7 @@ function useBackend() {
       offSnapshot()
       offUpdate()
       offHotkey()
+      offTestRun()
     }
   }, [])
   return failure
@@ -143,6 +146,8 @@ function CurrentScreen() {
   switch (useUI((s) => s.screen)) {
     case "flow":
       return <FlowScreen />
+    case "tests":
+      return <TestsScreen />
     case "check":
       return <CheckScreen />
     case "actions":
