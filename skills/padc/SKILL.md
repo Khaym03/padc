@@ -96,7 +96,10 @@ padc check <flow> --json
 
 ## Fixing Common Validator Errors
 
-- **`SYNTAX` layer (silent PAD rejections):** Escape apostrophes inside `$'''...'''` as `\'`, write `%%` for literal percent, never write `%var%` outside strings, never use PAD keywords (`From`, `To`, `Error`, `End`, ...) as bare variable or property names (`Mail['From']`).
+- **`SYNTAX` layer (silent PAD rejections):** Escape apostrophes inside `$'''...'''` as `\'`, write `%%` for literal percent, never write `%var%` outside strings, never use PAD keywords (`From`, `To`, `Error`, `End`, ...) as bare variable or property names (`Mail['From']`), and avoid unary `NOT` (`unsupported-unary-not` — Classic Robin does not support unary `NOT` in `IF` / `ELSE IF` / `LOOP WHILE` / `SET`; use explicit `= False` / `<> True`, a boolean flag, or De Morgan `AND`/`OR`).
 - **`KB` layer:** Check `suggestion` for `sibling_selectors` hints when an argument does not exist on the selected variant, qualify enums as `Module.EnumType.Value`, and only use `ON ERROR` error names declared in `error_handling.errors`.
 - **`REFS` layer:** Use exact `appmask['Screen']['Control']` / `imgrepo['Image']` names from `flow.summary.md` and `ui_controls.summary.json`. For cloud actions missing a connection, ask the user to copy one action in PAD Designer (`Ctrl+C`) and run `padc learn <flow>`.
+- **`STATIC` layer (runtime safety & Microsoft Static Analysis):**
+  - `block-error-if-property-access`: in PAD Desktop runtime, `BLOCK / ON BLOCK ERROR` catches `SET`, whereas an `IF Obj['key']` with a missing key can abort the flow — extract the property first with `SET Tmp TO Obj['key']` inside `BLOCK`, or initialize `Obj` with default keys.
+  - `empty-object-property-read`: always initialize input/output `CustomObject` variables with their expected default keys (`SET Obj TO { 'key': '' }`) instead of empty `{}` / `Variables.ConvertJsonToCustomObject Json: $'''{}'''` to avoid `VariablePropertyNotFound` at runtime.
 - **Handoff to human:** Once `padc check <flow> --json` reports `"error_count": 0`, tell the user the flow is ready to apply: open it in TUI tab `[1 Flow]` and press `Enter` to copy each pending step in order (or `padc clip <flow> <subflow>` for a single unit), paste into PAD Designer (`Ctrl+A`, `Ctrl+V` for code), save, and press `e` to confirm.

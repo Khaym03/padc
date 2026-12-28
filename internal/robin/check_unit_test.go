@@ -142,3 +142,93 @@ External.InvokeCloudConnector Connection: 'missing' ConnectorId: '/providers/Mic
 		t.Fatalf("expected connection suggestion guid-o365, got: %+v", diags[2])
 	}
 }
+
+func TestCheckUnitUnsupportedUnaryNot(t *testing.T) {
+	positives := []struct {
+		name string
+		code string
+	}{
+		{
+			name: "if not function call",
+			code: "IF NOT StartsWith(Path, $'''/''', False) THEN\nSET A TO 1\nEND\n",
+		},
+		{
+			name: "if nested not paren",
+			code: "IF (A = 1 AND NOT (B = True AND C = True)) THEN\nSET X TO 1\nEND\n",
+		},
+		{
+			name: "set to not var",
+			code: "SET SendEmails TO NOT SkipBool\n",
+		},
+		{
+			name: "else if not",
+			code: "IF A = 1 THEN\nSET X TO 1\nELSE IF NOT Done THEN\nSET X TO 2\nEND\n",
+		},
+		{
+			name: "loop while not",
+			code: "LOOP WHILE NOT Done\nSET Done TO True\nEND\n",
+		},
+	}
+
+	for _, tc := range positives {
+		t.Run(tc.name, func(t *testing.T) {
+			res := robin.CheckUnit(tc.code, nil, robin.CheckOptions{
+				Unit:      "Main",
+				KnownVars: []string{"Path", "A", "B", "C", "SkipBool", "Done"},
+			})
+			var matched *robin.Diagnostic
+			for i := range res.Diagnostics {
+				d := &res.Diagnostics[i]
+				if d.Rule == "unsupported-unary-not" {
+					matched = d
+					break
+				}
+			}
+			if matched == nil {
+				t.Fatalf("expected unsupported-unary-not diagnostic, got: %+v", res.Diagnostics)
+			}
+			if matched.Layer != robin.LayerSyntax || matched.Severity != robin.SeverityError {
+				t.Errorf("unexpected layer/severity: %+v", matched)
+			}
+			if matched.Suggestion == "" {
+				t.Errorf("expected non-empty suggestion: %+v", matched)
+			}
+		})
+	}
+
+	negatives := []struct {
+		name string
+		code string
+	}{
+		{
+			name: "triple-quoted literal containing NOT",
+			code: "SET Msg TO $'''NOT found'''\n",
+		},
+		{
+			name: "single-quoted literal containing NOT",
+			code: "SET Obj TO { 'k': 'NOT found' }\n",
+		},
+		{
+			name: "identifier with Not prefix",
+			code: "SET NotifyFlag TO True\n",
+		},
+		{
+			name: "explicit boolean comparison",
+			code: "IF (A = False OR B = False) THEN\nSET X TO 1\nEND\n",
+		},
+	}
+
+	for _, tc := range negatives {
+		t.Run(tc.name, func(t *testing.T) {
+			res := robin.CheckUnit(tc.code, nil, robin.CheckOptions{
+				Unit:      "Main",
+				KnownVars: []string{"A", "B"},
+			})
+			for _, d := range res.Diagnostics {
+				if d.Rule == "unsupported-unary-not" {
+					t.Fatalf("did NOT expect unsupported-unary-not, got: %+v", d)
+				}
+			}
+		})
+	}
+}

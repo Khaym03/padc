@@ -266,3 +266,282 @@ func TestAnalyzeFlowScopeAwareUnusedVariables(t *testing.T) {
 		}
 	}
 }
+
+func TestBlockErrorIfPropertyAccess(t *testing.T) {
+	badCode := strings.Join([]string{
+		"BLOCK",
+		"ON BLOCK ERROR",
+		"    SET Failed TO True",
+		"END",
+		"    IF IsNotEmpty(PrimaryEmailObj['mail_to']) THEN",
+		"        SET HasMail TO True",
+		"    END",
+		"END",
+	}, "\n")
+
+	diags := AnalyzeFlowDiagnostics(FlowAnalysisInput{
+		Units: []AnalysisUnit{
+			{Name: "Main", IsMain: true, Code: badCode},
+		},
+	}, map[string]string{"main": "Main.robin"})
+
+	found := false
+	for _, d := range diags {
+		if d.Rule == "block-error-if-property-access" {
+			found = true
+			if d.Line != 5 {
+				t.Errorf("expected line 5, got %d (%+v)", d.Line, d)
+			}
+			if d.Suggestion == "" {
+				t.Errorf("expected suggestion to be propagated to Diagnostic, got %+v", d)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected block-error-if-property-access diagnostic, got: %+v", diags)
+	}
+
+	safeCode := strings.Join([]string{
+		"BLOCK",
+		"ON BLOCK ERROR",
+		"    SET Failed TO True",
+		"END",
+		"    SET Tmp TO Cfg['paths']['ttl']",
+		"    IF IsNotEmpty(Tmp) THEN",
+		"        SET HasTtl TO True",
+		"    END",
+		"END",
+	}, "\n")
+
+	safeFindings := AnalyzeFlow(FlowAnalysisInput{
+		Units: []AnalysisUnit{
+			{Name: "Main", IsMain: true, Code: safeCode},
+		},
+	})
+	for _, f := range safeFindings {
+		if f.RuleID == "block-error-if-property-access" {
+			t.Fatalf("did NOT expect block-error-if-property-access when extracted to SET first, got: %+v", f)
+		}
+	}
+
+	appmaskCode := strings.Join([]string{
+		"BLOCK",
+		"ON BLOCK ERROR",
+		"    SET Failed TO True",
+		"END",
+		"    IF (UIAutomation.IfWindow.IsOpen Element: appmask['Win']['Btn']) THEN",
+		"        SET Open TO True",
+		"    END",
+		"END",
+	}, "\n")
+
+	appmaskFindings := AnalyzeFlow(FlowAnalysisInput{
+		Units: []AnalysisUnit{
+			{Name: "Main", IsMain: true, Code: appmaskCode},
+		},
+	})
+	for _, f := range appmaskFindings {
+		if f.RuleID == "block-error-if-property-access" {
+			t.Fatalf("did NOT expect block-error-if-property-access for appmask selector, got: %+v", f)
+		}
+	}
+}
+
+func TestEmptyObjectPropertyRead_CrossSubflowOutput(t *testing.T) {
+	sfSendBad := strings.Join([]string{
+		"Variables.ConvertJsonToCustomObject Json: $'''{}''' CustomObject=> PendingEmailObj",
+		"IF Skip = True THEN",
+		"    EXIT FUNCTION",
+		"END",
+		"SET PendingEmailObj TO { 'mail_to': 'a@b.com' }",
+		"Logging.LogMessage Message: $'''sent'''",
+	}, "\n")
+
+	mainCode := strings.Join([]string{
+		"CALL SF_Send PendingEmailObj=> PrimaryEmailObj",
+		"IF IsNotEmpty(PrimaryEmailObj['mail_to']) THEN",
+		"    Logging.LogMessage Message: PrimaryEmailObj['mail_to']",
+		"END",
+	}, "\n")
+
+	badFindings := AnalyzeFlow(FlowAnalysisInput{
+		Units: []AnalysisUnit{
+			{Name: "Main", IsMain: true, Code: mainCode},
+			{Name: "SF_Send", IsLocal: true, OutputParams: []string{"PendingEmailObj"}, Code: sfSendBad},
+		},
+	})
+	found := false
+	for _, f := range badFindings {
+		if f.RuleID == "empty-object-property-read" {
+			found = true
+			if f.Unit != "Main" || f.Line != 2 {
+				t.Errorf("unexpected unit/line: %+v", f)
+			}
+			if !strings.Contains(f.Suggestion, "SET PendingEmailObj TO { 'mail_to': '' }") {
+				t.Errorf("expected suggestion mentioning PendingEmailObj default init, got: %+v", f)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected empty-object-property-read, got: %+v", badFindings)
+	}
+
+	sfSendGood := strings.Join([]string{
+		"SET PendingEmailObj TO { 'mail_to': '' }",
+		"IF Skip = True THEN",
+		"    EXIT FUNCTION",
+		"END",
+		"SET PendingEmailObj TO { 'mail_to': 'a@b.com' }",
+		"Logging.LogMessage Message: $'''sent'''",
+	}, "\n")
+
+	goodFindings := AnalyzeFlow(FlowAnalysisInput{
+		Units: []AnalysisUnit{
+			{Name: "Main", IsMain: true, Code: mainCode},
+			{Name: "SF_Send", IsLocal: true, OutputParams: []string{"PendingEmailObj"}, Code: sfSendGood},
+		},
+	})
+	for _, f := range goodFindings {
+		if f.RuleID == "empty-object-property-read" {
+			t.Fatalf("did NOT expect empty-object-property-read with default key init, got: %+v", f)
+		}
+	}
+}
+
+func TestEmptyObjectPropertyRead_CrossSubflowInput(t *testing.T) {
+	callerBad := strings.Join([]string{
+		"SET MatchedMeta TO { }",
+		"IF Found = True THEN",
+		"    SET MatchedMeta TO { 'name': 'oc.xlsx' }",
+		"END",
+		"CALL SF_Claim PreloadedMeta: MatchedMeta",
+	}, "\n")
+
+	sfClaim := strings.Join([]string{
+		"IF IsNotEmpty(PreloadedMeta['name']) THEN",
+		"    Logging.LogMessage Message: PreloadedMeta['name']",
+		"END",
+		"Logging.LogMessage Message: $'''done'''",
+		"Logging.LogMessage Message: $'''ok'''",
+	}, "\n")
+
+	badFindings := AnalyzeFlow(FlowAnalysisInput{
+		Units: []AnalysisUnit{
+			{Name: "Main", IsMain: true, Code: callerBad},
+			{Name: "SF_Claim", IsLocal: true, InputParams: []string{"PreloadedMeta"}, Code: sfClaim},
+		},
+	})
+	found := false
+	for _, f := range badFindings {
+		if f.RuleID == "empty-object-property-read" && f.Unit == "SF_Claim" && f.Line == 1 {
+			found = true
+			if !strings.Contains(f.Message, "PreloadedMeta") || !strings.Contains(f.Message, "name") {
+				t.Errorf("unexpected message: %+v", f)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected empty-object-property-read on SF_Claim line 1, got: %+v", badFindings)
+	}
+
+	callerGood := strings.Join([]string{
+		"SET MatchedMeta TO { 'name': '' }",
+		"IF Found = True THEN",
+		"    SET MatchedMeta TO { 'name': 'oc.xlsx' }",
+		"END",
+		"CALL SF_Claim PreloadedMeta: MatchedMeta",
+	}, "\n")
+
+	goodFindings := AnalyzeFlow(FlowAnalysisInput{
+		Units: []AnalysisUnit{
+			{Name: "Main", IsMain: true, Code: callerGood},
+			{Name: "SF_Claim", IsLocal: true, InputParams: []string{"PreloadedMeta"}, Code: sfClaim},
+		},
+	})
+	for _, f := range goodFindings {
+		if f.RuleID == "empty-object-property-read" {
+			t.Fatalf("did NOT expect empty-object-property-read with default key init, got: %+v", f)
+		}
+	}
+}
+
+func TestEmptyObjectPropertyRead_GuardedNoFalsePositive(t *testing.T) {
+	sfLoad := strings.Join([]string{
+		"SET ConfigError TO $''''''",
+		"Variables.ConvertJsonToCustomObject Json: $'''{}''' CustomObject=> Cfg",
+		"IF Missing = True THEN",
+		"    SET ConfigError TO $'''missing config'''",
+		"    EXIT FUNCTION",
+		"END",
+		"SET Cfg TO { 'x': '1' }",
+		"Logging.LogMessage Message: $'''loaded'''",
+	}, "\n")
+
+	sfClaim := strings.Join([]string{
+		"SET ClaimedOk TO False",
+		"Variables.ConvertJsonToCustomObject Json: $'''{}''' CustomObject=> ClaimRecord",
+		"IF Valid = False THEN",
+		"    EXIT FUNCTION",
+		"END",
+		"SET ClaimRecord TO { 'id': '42' }",
+		"SET ClaimedOk TO True",
+	}, "\n")
+
+	mainCode := strings.Join([]string{
+		"CALL SF_Load Cfg=> Cfg ConfigError=> ConfigError",
+		"IF IsNotEmpty(ConfigError) THEN",
+		"    GOTO OnFatal",
+		"END",
+		"IF IsNotEmpty(Cfg['x']) THEN",
+		"    Logging.LogMessage Message: Cfg['x']",
+		"END",
+		"CALL SF_Claim ClaimedOk=> ItemClaimed ClaimRecord=> ClaimRec",
+		"IF ItemClaimed = True THEN",
+		"    IF IsNotEmpty(ClaimRec['id']) THEN",
+		"        Logging.LogMessage Message: ClaimRec['id']",
+		"    END",
+		"END",
+		"SET LocalObj TO {}",
+		"SET LocalObj TO { 'k': 'v' }",
+		"IF IsNotEmpty(LocalObj['k']) THEN",
+		"    Logging.LogMessage Message: LocalObj['k']",
+		"END",
+		"LABEL OnFatal",
+		"Logging.LogMessage Message: $'''end'''",
+	}, "\n")
+
+	findings := AnalyzeFlow(FlowAnalysisInput{
+		Units: []AnalysisUnit{
+			{Name: "Main", IsMain: true, Code: mainCode},
+			{Name: "SF_Load", IsLocal: true, OutputParams: []string{"Cfg", "ConfigError"}, Code: sfLoad},
+			{Name: "SF_Claim", IsLocal: true, OutputParams: []string{"ClaimedOk", "ClaimRecord"}, Code: sfClaim},
+		},
+	})
+	for _, f := range findings {
+		if f.RuleID == "empty-object-property-read" {
+			t.Fatalf("did NOT expect empty-object-property-read on guarded/reassigned objects, got: %+v", f)
+		}
+	}
+
+	// Intra-unit unguarded empty object must still trigger.
+	intraBad := strings.Join([]string{
+		"Variables.ConvertJsonToCustomObject Json: $'''{}''' CustomObject=> Obj",
+		"IF IsNotEmpty(Obj['k']) THEN",
+		"    Logging.LogMessage Message: Obj['k']",
+		"END",
+	}, "\n")
+	intraFindings := AnalyzeFlow(FlowAnalysisInput{
+		Units: []AnalysisUnit{
+			{Name: "Main", IsMain: true, Code: intraBad},
+		},
+	})
+	foundIntra := false
+	for _, f := range intraFindings {
+		if f.RuleID == "empty-object-property-read" && f.Unit == "Main" && f.Line == 2 {
+			foundIntra = true
+		}
+	}
+	if !foundIntra {
+		t.Fatalf("expected intra-unit empty-object-property-read, got: %+v", intraFindings)
+	}
+}

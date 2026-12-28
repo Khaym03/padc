@@ -81,7 +81,10 @@ func TestProbeCorpusRegression(t *testing.T) {
 	if errorsCaught < 23 {
 		t.Fatalf("error-paste coverage = %d/%d, want >= 23", errorsCaught, errorsTotal)
 	}
-	if cleanFP > 2 {
-		t.Fatalf("clean false positives = %d/%d, want <= 2", cleanFP, cleanTotal)
+	// 8 intentional runtime-safety detections on paste-only clean probes:
+	// - backslash-percent (2): Q6-esc-pct, ES3-bs-pct-literal
+	// - unsupported-unary-not (6): C09-not, EX6-not-bare, ES14-not-var, Y18-data-math, V-no-meta, V-no-meta-region-goto
+	if cleanFP > 8 {
+		t.Fatalf("clean false positives = %d/%d, want <= 8", cleanFP, cleanTotal)
 	}
 }

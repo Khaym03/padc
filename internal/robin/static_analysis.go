@@ -11,10 +11,11 @@ import (
 
 // StaticFinding represents a Microsoft PAD Static Analysis rule violation detected in Robin code.
 type StaticFinding struct {
-	RuleID  string `json:"rule_id"`
-	Unit    string `json:"unit"` // "Main", subflow name, or "(flow)"
-	Line    int    `json:"line,omitempty"`
-	Message string `json:"message"`
+	RuleID     string `json:"rule_id"`
+	Unit       string `json:"unit"` // "Main", subflow name, or "(flow)"
+	Line       int    `json:"line,omitempty"`
+	Message    string `json:"message"`
+	Suggestion string `json:"suggestion,omitempty"`
 }
 
 func (f StaticFinding) String() string {
@@ -34,13 +35,14 @@ func AnalyzeFlowDiagnostics(in FlowAnalysisInput, fileByUnit map[string]string) 
 			file = fileByUnit[strings.ToLower(strings.TrimSpace(f.Unit))]
 		}
 		diags = append(diags, Diagnostic{
-			Layer:    LayerStatic,
-			Severity: SeverityWarning,
-			File:     file,
-			Unit:     f.Unit,
-			Line:     f.Line,
-			Rule:     f.RuleID,
-			Message:  f.Message,
+			Layer:      LayerStatic,
+			Severity:   SeverityWarning,
+			File:       file,
+			Unit:       f.Unit,
+			Line:       f.Line,
+			Rule:       f.RuleID,
+			Message:    f.Message,
+			Suggestion: f.Suggestion,
 		})
 	}
 	return diags
@@ -87,8 +89,14 @@ var (
 	reParamKeyQuoted   = regexp.MustCompile(`@?'[^']*'\s*:`)
 	reParamKeyNamed    = regexp.MustCompile(`@?[\p{L}_][\p{L}\p{N}_.]*\s*:`)
 	reHardWait         = regexp.MustCompile(`^WAIT\s+(\d+(?:\.\d+)?)\s*$`)
-	reInfiniteWhile    = regexp.MustCompile(`(?i)^LOOP\s+WHILE\s*\(?\s*(true|1\s*=\s*1)\s*\)?\s*$`)
-	reHardcodedPwd     = regexp.MustCompile(`(?i)\bPassword:\s*(\$'''[^']*'''|'[^']*')`)
+	reInfiniteWhile       = regexp.MustCompile(`(?i)^LOOP\s+WHILE\s*\(?\s*(true|1\s*=\s*1)\s*\)?\s*$`)
+	reHardcodedPwd        = regexp.MustCompile(`(?i)\bPassword:\s*(\$'''[^']*'''|'[^']*')`)
+	reCustomObjPropAccess = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)\s*\[\s*'([^']+)'\s*\]`)
+	reConvertJsonEmptyObj = regexp.MustCompile(`(?i)\bJson:\s*(?:\$'''\s*\{\s*\}'''|'\s*\{\s*\}')`)
+	reCustomObjOut        = regexp.MustCompile(`(?i)\bCustomObject\s*=>\s*((?:GLOBAL\.)?[A-Za-z_][A-Za-z0-9_]*)`)
+	reSetEmptyObj         = regexp.MustCompile(`(?i)^SET\s+((?:GLOBAL\.)?[A-Za-z_][A-Za-z0-9_]*)\s+TO\s*\{\s*\}\s*$`)
+	reEmptyObjLiteral     = regexp.MustCompile(`^\{\s*\}$`)
+	rePlainVarRef         = regexp.MustCompile(`^(?:GLOBAL\.)?([A-Za-z_][A-Za-z0-9_]*)$`)
 )
 
 const (
@@ -264,6 +272,9 @@ func AnalyzeFlow(in FlowAnalysisInput) []StaticFinding {
 	// Rule: Recursion between subflows
 	findings = append(findings, detectCallCycles(callGraph, canonicalName)...)
 
+	// Rule: Reading CustomObject properties on variables initialized as empty '{}' (intra-unit or cross-subflow)
+	findings = append(findings, analyzeEmptyObjectPropertyReads(in.Units)...)
+
 	return findings
 }
 
@@ -318,6 +329,7 @@ func analyzeUnit(
 
 	state := quoteNone
 	ifDepth := 0
+	blockDepth := 0
 	reportedDeepIf := false
 	enabledActions := 0
 	visualActions := 0 // Matches PAD Designer's numbered action gutter (includes IF/ELSE/END/REGION, excludes inline ON ERROR clauses)
@@ -349,6 +361,16 @@ func analyzeUnit(
 		// Branch delimiters inside IF / SWITCH.
 		if isElseIf(trimmed) || trimmed == "ELSE" || hasKeyword(trimmed, "CASE") || trimmed == "DEFAULT" {
 			visualActions++
+			inErr := len(stack) > 0 && (stack[len(stack)-1].kind == "ON ERROR" || stack[len(stack)-1].kind == "ON BLOCK ERROR")
+			if isElseIf(trimmed) && blockDepth > 0 && !inErr && len(extractCustomObjPropAccesses(trimmed)) > 0 {
+				findings = append(findings, StaticFinding{
+					RuleID:     "block-error-if-property-access",
+					Unit:       u.Name,
+					Line:       lineNum,
+					Message:    "acceso a propiedad de CustomObject dentro de la condición de un IF protegido por BLOCK / ON BLOCK ERROR",
+					Suggestion: "extrae primero la propiedad con SET Tmp TO Obj['clave'] dentro del BLOCK, o inicializa Obj con la clave por defecto ({ 'clave': '' })",
+				})
+			}
 			if len(stack) > 0 {
 				top := &stack[len(stack)-1]
 				if top.kind == "IF" {
@@ -398,6 +420,10 @@ func analyzeUnit(
 							Line:    popped.branchLine,
 							Message: fmt.Sprintf("rama %s vacía (sin acciones habilitadas)", popped.branchKind),
 						})
+					}
+				case "BLOCK":
+					if blockDepth > 0 {
+						blockDepth--
 					}
 				case "ON BLOCK ERROR":
 					if popped.bodyActionCnt == 0 {
@@ -600,6 +626,15 @@ func analyzeUnit(
 		// Push new block frames or mark loop exits / branch terminations.
 		switch {
 		case hasKeyword(trimmed, "IF"):
+			if blockDepth > 0 && !inErrorHandler && len(extractCustomObjPropAccesses(trimmed)) > 0 {
+				findings = append(findings, StaticFinding{
+					RuleID:     "block-error-if-property-access",
+					Unit:       u.Name,
+					Line:       lineNum,
+					Message:    "acceso a propiedad de CustomObject dentro de la condición de un IF protegido por BLOCK / ON BLOCK ERROR",
+					Suggestion: "extrae primero la propiedad con SET Tmp TO Obj['clave'] dentro del BLOCK, o inicializa Obj con la clave por defecto ({ 'clave': '' })",
+				})
+			}
 			ifDepth++
 			if ifDepth > maxIfNesting && !reportedDeepIf {
 				reportedDeepIf = true
@@ -627,6 +662,7 @@ func analyzeUnit(
 		case hasKeyword(trimmed, "ON BLOCK ERROR"):
 			stack = append(stack, blockFrame{kind: "ON BLOCK ERROR", line: lineNum})
 		case hasKeyword(trimmed, "BLOCK"):
+			blockDepth++
 			stack = append(stack, blockFrame{kind: "BLOCK", line: lineNum})
 		case hasKeyword(trimmed, "ON ERROR"):
 			bf := blockFrame{kind: "ON ERROR", line: lineNum}
@@ -1060,5 +1096,641 @@ func detectCallCycles(graph map[string][]string, canonical map[string]string) []
 			dfs(n)
 		}
 	}
+	return findings
+}
+
+type propAccess struct {
+	varName string
+	key     string
+}
+
+func stripTripleQuotedLiterals(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if strings.HasPrefix(s[i:], "$'''") {
+			i += 4
+			closed := false
+			for i < len(s) {
+				if s[i] == '\\' && i+1 < len(s) {
+					i += 2
+					continue
+				}
+				if strings.HasPrefix(s[i:], "'''") {
+					if i+3 < len(s) && s[i+3] == '\'' {
+						i++
+						continue
+					}
+					i += 3
+					closed = true
+					break
+				}
+				i++
+			}
+			b.WriteString(`""`)
+			if !closed {
+				break
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
+func extractCustomObjPropAccesses(cond string) []propAccess {
+	cleaned := stripTripleQuotedLiterals(cond)
+	matches := reCustomObjPropAccess.FindAllStringSubmatch(cleaned, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	out := make([]propAccess, 0, len(matches))
+	for _, m := range matches {
+		name := m[1]
+		low := strings.ToLower(name)
+		if low == "appmask" || low == "imgrepo" {
+			continue
+		}
+		out = append(out, propAccess{varName: name, key: m[2]})
+	}
+	return out
+}
+
+type callInputBind struct {
+	param string
+	expr  string
+}
+
+type callOutputBind struct {
+	param  string
+	target string
+}
+
+func parseCallStmt(line string) (string, []callInputBind, []callOutputBind) {
+	target := strings.ToLower(extractCallTarget(line))
+	if target == "" {
+		return "", nil, nil
+	}
+	rest := stripTripleQuotedLiterals(reCallStrip.ReplaceAllString(line, ""))
+
+	type span struct{ start, end int }
+	var outSpans []span
+	var outputs []callOutputBind
+
+	inQ := false
+	for i := 0; i < len(rest); i++ {
+		if rest[i] == '\'' {
+			if inQ && i+1 < len(rest) && rest[i+1] == '\'' {
+				i++
+				continue
+			}
+			if inQ && i > 0 && rest[i-1] == '\\' {
+				continue
+			}
+			inQ = !inQ
+			continue
+		}
+		if inQ {
+			continue
+		}
+		if i+1 < len(rest) && rest[i] == '=' && rest[i+1] == '>' {
+			nsEnd := i
+			if nsEnd > 0 && (rest[nsEnd-1] == ' ' || rest[nsEnd-1] == '\t') {
+				nsEnd--
+			}
+			nsStart := nsEnd
+			for nsStart > 0 && isASCIIWord(rest[nsStart-1]) {
+				nsStart--
+			}
+			if nsStart < nsEnd && (nsStart == 0 || rest[nsStart-1] == ' ' || rest[nsStart-1] == '\t') {
+				vsStart := i + 2
+				for vsStart < len(rest) && (rest[vsStart] == ' ' || rest[vsStart] == '\t') {
+					vsStart++
+				}
+				vsEnd := vsStart
+				for vsEnd < len(rest) && (isASCIIWord(rest[vsEnd]) || rest[vsEnd] == '.') {
+					vsEnd++
+				}
+				if vsEnd > vsStart {
+					av := parseAssignedVar(rest[vsStart:vsEnd])
+					outputs = append(outputs, callOutputBind{
+						param:  rest[nsStart:nsEnd],
+						target: av.name,
+					})
+					outSpans = append(outSpans, span{start: nsStart, end: vsEnd})
+					i = vsEnd - 1
+				}
+			}
+		}
+	}
+
+	var noOutBuf strings.Builder
+	cursor := 0
+	for _, sp := range outSpans {
+		noOutBuf.WriteString(rest[cursor:sp.start])
+		noOutBuf.WriteByte(' ')
+		cursor = sp.end
+	}
+	noOutBuf.WriteString(rest[cursor:])
+	noOut := noOutBuf.String()
+
+	type mark struct {
+		start int
+		end   int
+		name  string
+	}
+	var marks []mark
+	inQ = false
+	bracketDepth := 0
+	braceDepth := 0
+	for i := 0; i < len(noOut); i++ {
+		ch := noOut[i]
+		if ch == '\'' {
+			if inQ && i > 0 && noOut[i-1] == '\\' {
+				continue
+			}
+			inQ = !inQ
+			continue
+		}
+		if inQ {
+			continue
+		}
+		switch ch {
+		case '[':
+			bracketDepth++
+		case ']':
+			if bracketDepth > 0 {
+				bracketDepth--
+			}
+		case '{':
+			braceDepth++
+		case '}':
+			if braceDepth > 0 {
+				braceDepth--
+			}
+		case ':':
+			if bracketDepth != 0 || braceDepth != 0 {
+				continue
+			}
+			nsEnd := i
+			if nsEnd > 0 && (noOut[nsEnd-1] == ' ' || noOut[nsEnd-1] == '\t') {
+				nsEnd--
+			}
+			nsStart := nsEnd
+			for nsStart > 0 && isASCIIWord(noOut[nsStart-1]) {
+				nsStart--
+			}
+			if nsStart == nsEnd || (nsStart > 0 && noOut[nsStart-1] != ' ' && noOut[nsStart-1] != '\t') {
+				continue
+			}
+			valStart := i + 1
+			for valStart < len(noOut) && (noOut[valStart] == ' ' || noOut[valStart] == '\t') {
+				valStart++
+			}
+			if valStart >= len(noOut) {
+				continue
+			}
+			marks = append(marks, mark{start: nsStart, end: valStart, name: noOut[nsStart:nsEnd]})
+		}
+	}
+
+	inputs := make([]callInputBind, 0, len(marks))
+	for idx, m := range marks {
+		limit := len(noOut)
+		if idx+1 < len(marks) {
+			limit = marks[idx+1].start
+		}
+		inputs = append(inputs, callInputBind{
+			param: m.name,
+			expr:  strings.TrimSpace(noOut[m.end:limit]),
+		})
+	}
+
+	return target, inputs, outputs
+}
+
+type emptyTaint struct {
+	originVar     string
+	initCtrlDepth int
+	callGroupID   int
+}
+
+type emptyCtrlFrame struct {
+	kind                string
+	guardedCallGroups   []int
+	positiveGuardGroups []int
+	inElse              bool
+	terminated          bool
+}
+
+func isCallGroupGuarded(cgID int, stack []emptyCtrlFrame) bool {
+	if cgID == 0 {
+		return false
+	}
+	for _, fr := range stack {
+		if fr.kind != "IF" {
+			continue
+		}
+		if fr.inElse {
+			if slices.Contains(fr.guardedCallGroups, cgID) {
+				return true
+			}
+		} else {
+			if slices.Contains(fr.positiveGuardGroups, cgID) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func analyzeGuardCondition(cond string, groupVars map[string]struct{}, indexedVars map[string]struct{}) (matched bool, isPositive bool) {
+	cleaned := stripTripleQuotedLiterals(cond)
+	cleaned = reSingleQuotedLit.ReplaceAllString(cleaned, "''")
+	localReads := make(map[string]struct{})
+	globalReads := make(map[string]struct{})
+	extractExprReadVars(cleaned, nil, localReads, globalReads)
+
+	for vLow := range globalReads {
+		localReads[vLow] = struct{}{}
+	}
+	for vLow := range localReads {
+		if _, inGroup := groupVars[vLow]; !inGroup {
+			continue
+		}
+		if _, isIndexed := indexedVars[vLow]; isIndexed {
+			continue
+		}
+		matched = true
+		if isPositiveGuardForVar(cleaned, vLow) {
+			isPositive = true
+		}
+	}
+	return matched, isPositive
+}
+
+func isPositiveGuardForVar(cleanedCond, vLow string) bool {
+	q := regexp.QuoteMeta(vLow)
+	looksLikeErr := strings.Contains(vLow, "err")
+
+	if regexp.MustCompile(`(?i)\bIsNotEmpty\s*\(\s*` + q + `\s*\)\s*=\s*False\b`).MatchString(cleanedCond) {
+		return looksLikeErr
+	}
+	if regexp.MustCompile(`(?i)\bIsEmpty\s*\(\s*` + q + `\s*\)\s*=\s*False\b`).MatchString(cleanedCond) {
+		return !looksLikeErr
+	}
+	if regexp.MustCompile(`(?i)\bIsNotEmpty\s*\(\s*` + q + `\s*\)`).MatchString(cleanedCond) {
+		return !looksLikeErr
+	}
+	if regexp.MustCompile(`(?i)\bIsEmpty\s*\(\s*` + q + `\s*\)`).MatchString(cleanedCond) {
+		return looksLikeErr
+	}
+	if regexp.MustCompile(`(?i)\b` + q + `\s*=\s*False\b`).MatchString(cleanedCond) {
+		return false
+	}
+	if regexp.MustCompile(`(?i)\b` + q + `\s*<>\s*True\b`).MatchString(cleanedCond) {
+		return false
+	}
+	if regexp.MustCompile(`(?i)\b` + q + `\s*=\s*True\b`).MatchString(cleanedCond) {
+		return true
+	}
+	if regexp.MustCompile(`(?i)\b` + q + `\s*<>\s*False\b`).MatchString(cleanedCond) {
+		return true
+	}
+	if regexp.MustCompile(`(?i)\b` + q + `\s*=\s*(?:""|'')`).MatchString(cleanedCond) {
+		return looksLikeErr
+	}
+	if regexp.MustCompile(`(?i)\b` + q + `\s*<>\s*(?:""|'')`).MatchString(cleanedCond) {
+		return !looksLikeErr
+	}
+	return false
+}
+
+func recordEmptyParam(dst map[string]map[string]string, unitKey, paramLow, originVar string) bool {
+	if dst[unitKey] == nil {
+		dst[unitKey] = make(map[string]string)
+	}
+	if _, exists := dst[unitKey][paramLow]; exists {
+		return false
+	}
+	dst[unitKey][paramLow] = originVar
+	return true
+}
+
+func analyzeEmptyObjectPropertyReads(units []AnalysisUnit) []StaticFinding {
+	emptyOutputParams := make(map[string]map[string]string)
+	emptyInputParams := make(map[string]map[string]string)
+	var findings []StaticFinding
+	reported := make(map[string]struct{})
+
+	runPass := func(emitFindings bool) bool {
+		changed := false
+		for _, u := range units {
+			uKey := strings.ToLower(strings.TrimSpace(u.Name))
+			outParamSet := make(map[string]struct{}, len(u.OutputParams))
+			for _, p := range u.OutputParams {
+				outParamSet[strings.ToLower(strings.TrimSpace(p))] = struct{}{}
+			}
+			inParamCanon := make(map[string]string, len(u.InputParams))
+			for _, p := range u.InputParams {
+				inParamCanon[strings.ToLower(strings.TrimSpace(p))] = p
+			}
+
+			maybeEmpty := make(map[string]emptyTaint)
+			for pLow, origin := range emptyInputParams[uKey] {
+				if origin == "" {
+					if c, ok := inParamCanon[pLow]; ok {
+						origin = c
+					} else {
+						origin = pLow
+					}
+				}
+				maybeEmpty[pLow] = emptyTaint{originVar: origin, initCtrlDepth: 0}
+			}
+
+			recordExitOutputs := func(stack []emptyCtrlFrame) {
+				for vLow, taint := range maybeEmpty {
+					if isCallGroupGuarded(taint.callGroupID, stack) {
+						continue
+					}
+					if len(outParamSet) > 0 {
+						if _, isOut := outParamSet[vLow]; !isOut {
+							continue
+						}
+					}
+					if recordEmptyParam(emptyOutputParams, uKey, vLow, taint.originVar) {
+						changed = true
+					}
+				}
+			}
+
+			callGroups := make(map[int]map[string]struct{})
+			nextCallGroupID := 1
+			var ctrlStack []emptyCtrlFrame
+			ctrlDepth := 0
+			state := quoteNone
+
+			normalized := normalizeNewlines(strings.TrimPrefix(u.Code, "\uFEFF"))
+			lines := strings.Split(normalized, "\n")
+
+			for idx, line := range lines {
+				lineNum := idx + 1
+				startsInStr := state != quoteNone
+				state = scanLineQuoteState(line, state)
+				if startsInStr {
+					continue
+				}
+				trimmed := strings.TrimSpace(line)
+				if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "@@") || strings.HasPrefix(trimmed, "@SENSITIVE:") {
+					continue
+				}
+				if strings.HasPrefix(trimmed, "DISABLE ") {
+					continue
+				}
+				if hasKeyword(trimmed, "**REGION") || hasKeyword(trimmed, "**ENDREGION") ||
+					hasKeyword(trimmed, "REGION") || hasKeyword(trimmed, "ENDREGION") {
+					continue
+				}
+
+				if isElseIf(trimmed) {
+					accesses := extractCustomObjPropAccesses(trimmed)
+					indexedVars := make(map[string]struct{}, len(accesses))
+					for _, acc := range accesses {
+						indexedVars[strings.ToLower(acc.varName)] = struct{}{}
+					}
+					var guarded, positive []int
+					for cgID, gVars := range callGroups {
+						m, pos := analyzeGuardCondition(trimmed, gVars, indexedVars)
+						if m {
+							guarded = append(guarded, cgID)
+							if pos {
+								positive = append(positive, cgID)
+							}
+						}
+					}
+					if len(ctrlStack) > 0 && ctrlStack[len(ctrlStack)-1].kind == "IF" {
+						top := &ctrlStack[len(ctrlStack)-1]
+						top.terminated = false
+						top.inElse = false
+						top.guardedCallGroups = guarded
+						top.positiveGuardGroups = positive
+					}
+					if emitFindings {
+						for _, acc := range accesses {
+							vLow := strings.ToLower(acc.varName)
+							taint, ok := maybeEmpty[vLow]
+							if !ok || isCallGroupGuarded(taint.callGroupID, ctrlStack) {
+								continue
+							}
+							sig := fmt.Sprintf("%s:%d:%s:%s", uKey, lineNum, vLow, strings.ToLower(acc.key))
+							if _, dup := reported[sig]; dup {
+								continue
+							}
+							reported[sig] = struct{}{}
+							findings = append(findings, StaticFinding{
+								RuleID:     "empty-object-property-read",
+								Unit:       u.Name,
+								Line:       lineNum,
+								Message:    fmt.Sprintf("se lee la propiedad '%s' de '%s' en un IF, pero '%s' puede llegar como objeto vacío '{}' (lanzará VariablePropertyNotFound en PAD)", acc.key, acc.varName, acc.varName),
+								Suggestion: fmt.Sprintf("inicializa el CustomObject con la clave esperada por defecto, ej.: SET %s TO { '%s': '' }", taint.originVar, acc.key),
+							})
+						}
+					}
+					continue
+				}
+
+				if trimmed == "ELSE" {
+					if len(ctrlStack) > 0 && ctrlStack[len(ctrlStack)-1].kind == "IF" {
+						top := &ctrlStack[len(ctrlStack)-1]
+						top.inElse = true
+						top.terminated = false
+					}
+					continue
+				}
+
+				if trimmed == "END" {
+					if len(ctrlStack) > 0 {
+						popped := ctrlStack[len(ctrlStack)-1]
+						ctrlStack = ctrlStack[:len(ctrlStack)-1]
+						if popped.kind == "IF" || popped.kind == "LOOP" || popped.kind == "SWITCH" {
+							if ctrlDepth > 0 {
+								ctrlDepth--
+							}
+						}
+						if popped.kind == "IF" && popped.terminated && !popped.inElse && len(popped.guardedCallGroups) > 0 {
+							for vLow, t := range maybeEmpty {
+								if slices.Contains(popped.guardedCallGroups, t.callGroupID) && ctrlDepth <= t.initCtrlDepth {
+									delete(maybeEmpty, vLow)
+								}
+							}
+						}
+					}
+					continue
+				}
+
+				// ConvertJsonToCustomObject with empty '{}' literal.
+				if strings.HasPrefix(trimmed, "Variables.ConvertJsonToCustomObject ") && reConvertJsonEmptyObj.MatchString(trimmed) {
+					if m := reCustomObjOut.FindStringSubmatch(trimmed); m != nil {
+						av := parseAssignedVar(m[1])
+						maybeEmpty[strings.ToLower(av.name)] = emptyTaint{originVar: av.name, initCtrlDepth: ctrlDepth}
+						continue
+					}
+				}
+
+				// SET V TO {} / SET V TO { }
+				if m := reSetEmptyObj.FindStringSubmatch(trimmed); m != nil {
+					av := parseAssignedVar(m[1])
+					maybeEmpty[strings.ToLower(av.name)] = emptyTaint{originVar: av.name, initCtrlDepth: ctrlDepth}
+					continue
+				}
+
+				// CALL Subflow ...
+				if hasKeyword(trimmed, "CALL") {
+					targetKey, inputs, outputs := parseCallStmt(trimmed)
+					if targetKey != "" {
+						for _, inBind := range inputs {
+							pLow := strings.ToLower(inBind.param)
+							if reEmptyObjLiteral.MatchString(inBind.expr) {
+								if recordEmptyParam(emptyInputParams, targetKey, pLow, inBind.param) {
+									changed = true
+								}
+							} else if vm := rePlainVarRef.FindStringSubmatch(inBind.expr); vm != nil {
+								eLow := strings.ToLower(vm[1])
+								if taint, ok := maybeEmpty[eLow]; ok && !isCallGroupGuarded(taint.callGroupID, ctrlStack) {
+									if recordEmptyParam(emptyInputParams, targetKey, pLow, taint.originVar) {
+										changed = true
+									}
+								}
+							}
+						}
+						cgID := 0
+						if len(outputs) > 0 {
+							cgID = nextCallGroupID
+							nextCallGroupID++
+							gVars := make(map[string]struct{}, len(outputs))
+							for _, outBind := range outputs {
+								gVars[strings.ToLower(outBind.target)] = struct{}{}
+							}
+							callGroups[cgID] = gVars
+						}
+						for _, outBind := range outputs {
+							pLow := strings.ToLower(outBind.param)
+							tLow := strings.ToLower(outBind.target)
+							if origin, ok := emptyOutputParams[targetKey][pLow]; ok {
+								maybeEmpty[tLow] = emptyTaint{originVar: origin, initCtrlDepth: ctrlDepth, callGroupID: cgID}
+							} else if t, exists := maybeEmpty[tLow]; exists && ctrlDepth <= t.initCtrlDepth {
+								delete(maybeEmpty, tLow)
+							}
+						}
+					}
+					continue
+				}
+
+				// General SET V TO RHS: propagate taint if RHS is a bare tainted var, else clear on unconditional overwrite.
+				if m := reSetSplit.FindStringSubmatch(trimmed); m != nil {
+					av := parseAssignedVar(strings.TrimSpace(m[1]))
+					vLow := strings.ToLower(av.name)
+					rhs := strings.TrimSpace(m[2])
+					if vm := rePlainVarRef.FindStringSubmatch(rhs); vm != nil {
+						rhsLow := strings.ToLower(vm[1])
+						if taint, ok := maybeEmpty[rhsLow]; ok && !isCallGroupGuarded(taint.callGroupID, ctrlStack) {
+							maybeEmpty[vLow] = emptyTaint{originVar: taint.originVar, initCtrlDepth: ctrlDepth, callGroupID: taint.callGroupID}
+							continue
+						}
+					}
+					if t, exists := maybeEmpty[vLow]; exists && ctrlDepth <= t.initCtrlDepth {
+						delete(maybeEmpty, vLow)
+					}
+					continue
+				}
+
+				// Other assignments (LOOP, action => outputs).
+				for _, av := range extractAssignedVars(trimmed) {
+					vLow := strings.ToLower(av.name)
+					if t, exists := maybeEmpty[vLow]; exists && ctrlDepth <= t.initCtrlDepth {
+						delete(maybeEmpty, vLow)
+					}
+				}
+
+				switch {
+				case hasKeyword(trimmed, "IF"):
+					accesses := extractCustomObjPropAccesses(trimmed)
+					indexedVars := make(map[string]struct{}, len(accesses))
+					for _, acc := range accesses {
+						indexedVars[strings.ToLower(acc.varName)] = struct{}{}
+					}
+					var guarded, positive []int
+					for cgID, gVars := range callGroups {
+						m, pos := analyzeGuardCondition(trimmed, gVars, indexedVars)
+						if m {
+							guarded = append(guarded, cgID)
+							if pos {
+								positive = append(positive, cgID)
+							}
+						}
+					}
+					if emitFindings {
+						for _, acc := range accesses {
+							vLow := strings.ToLower(acc.varName)
+							taint, ok := maybeEmpty[vLow]
+							if !ok || isCallGroupGuarded(taint.callGroupID, ctrlStack) {
+								continue
+							}
+							sig := fmt.Sprintf("%s:%d:%s:%s", uKey, lineNum, vLow, strings.ToLower(acc.key))
+							if _, dup := reported[sig]; dup {
+								continue
+							}
+							reported[sig] = struct{}{}
+							findings = append(findings, StaticFinding{
+								RuleID:     "empty-object-property-read",
+								Unit:       u.Name,
+								Line:       lineNum,
+								Message:    fmt.Sprintf("se lee la propiedad '%s' de '%s' en un IF, pero '%s' puede llegar como objeto vacío '{}' (lanzará VariablePropertyNotFound en PAD)", acc.key, acc.varName, acc.varName),
+								Suggestion: fmt.Sprintf("inicializa el CustomObject con la clave esperada por defecto, ej.: SET %s TO { '%s': '' }", taint.originVar, acc.key),
+							})
+						}
+					}
+					ctrlStack = append(ctrlStack, emptyCtrlFrame{
+						kind:                "IF",
+						guardedCallGroups:   guarded,
+						positiveGuardGroups: positive,
+					})
+					ctrlDepth++
+				case hasKeyword(trimmed, "LOOP"):
+					ctrlStack = append(ctrlStack, emptyCtrlFrame{kind: "LOOP"})
+					ctrlDepth++
+				case hasKeyword(trimmed, "SWITCH"):
+					ctrlStack = append(ctrlStack, emptyCtrlFrame{kind: "SWITCH"})
+					ctrlDepth++
+				case hasKeyword(trimmed, "ON BLOCK ERROR"):
+					ctrlStack = append(ctrlStack, emptyCtrlFrame{kind: "ON BLOCK ERROR"})
+				case hasKeyword(trimmed, "BLOCK"):
+					ctrlStack = append(ctrlStack, emptyCtrlFrame{kind: "BLOCK"})
+				case hasKeyword(trimmed, "ON ERROR"):
+					ctrlStack = append(ctrlStack, emptyCtrlFrame{kind: "ON ERROR"})
+				case trimmed == "EXIT FUNCTION":
+					recordExitOutputs(ctrlStack)
+					if len(ctrlStack) > 0 {
+						ctrlStack[len(ctrlStack)-1].terminated = true
+					}
+				case trimmed == "EXIT LOOP" || trimmed == "NEXT LOOP" || hasKeyword(trimmed, "GOTO") || hasKeyword(trimmed, "THROW ERROR"):
+					if len(ctrlStack) > 0 {
+						ctrlStack[len(ctrlStack)-1].terminated = true
+					}
+				}
+			}
+
+			recordExitOutputs(ctrlStack)
+		}
+		return changed
+	}
+
+	for range 4 {
+		if !runPass(false) {
+			break
+		}
+	}
+	runPass(true)
 	return findings
 }

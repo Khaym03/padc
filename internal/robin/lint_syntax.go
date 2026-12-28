@@ -51,6 +51,7 @@ var (
 	reSimpleWait      = regexp.MustCompile(`(?i)^WAIT\s+(.+)$`)
 	reElseIfCond      = regexp.MustCompile(`(?i)^ELSE IF\s+(.*)\s+THEN$`)
 	reVarIdentOnly    = regexp.MustCompile(`^[\p{L}_][\p{L}\p{N}_]*$`)
+	reUnaryNot        = regexp.MustCompile(`(?i)(?:^|[\s(])NOT(?:\s+|\()`)
 )
 
 // isPADKeyword reports whether name is a reserved PAD Robin keyword.
@@ -193,6 +194,15 @@ func CheckUnit(text string, catalog ActionCatalog, opts CheckOptions) CheckUnitR
 			add(LayerSyntax, line, "reserved-keyword-variable",
 				fmt.Sprintf("%s %q is a PAD keyword (drops the whole paste)", kind, name),
 				"choose a non-reserved variable name")
+		}
+	}
+
+	checkUnaryNot := func(line int, expr string) {
+		cleaned := strings.TrimSpace(reSingleQuotedLit.ReplaceAllString(expr, "''"))
+		if reUnaryNot.MatchString(cleaned) {
+			add(LayerSyntax, line, "unsupported-unary-not",
+				"Classic Robin no soporta el operador unario NOT en expresiones",
+				"usa comparación explícita (= False / <> True), una bandera booleana o De Morgan (AND/OR)")
 		}
 	}
 
@@ -472,6 +482,7 @@ func CheckUnit(text string, catalog ActionCatalog, opts CheckOptions) CheckUnitR
 		if reSimpleControl.MatchString(s) || (strings.HasPrefix(upper, "WAIT ") && !strings.HasPrefix(upper, "WAIT (")) {
 			reservedIn(st.Line, s, "")
 			if m := reElseIfCond.FindStringSubmatch(s); m != nil {
+				checkUnaryNot(st.Line, m[1])
 				usesIn(st.Line, m[1])
 			} else if m := reSimpleWait.FindStringSubmatch(s); m != nil && !strings.HasPrefix(upper, "WAIT (") {
 				usesIn(st.Line, m[1])
@@ -510,6 +521,7 @@ func CheckUnit(text string, catalog ActionCatalog, opts CheckOptions) CheckUnitR
 			varName(st.Line, m[1], "variable")
 			rhs := reSetRaw.ReplaceAllString(s, "")
 			reservedIn(st.Line, rhs, "")
+			checkUnaryNot(st.Line, rhs)
 			usesIn(st.Line, rhs)
 			continue
 		}
@@ -563,6 +575,9 @@ func CheckUnit(text string, catalog ActionCatalog, opts CheckOptions) CheckUnitR
 			}
 			if strings.HasSuffix(strings.ToUpper(cond), "THEN") {
 				cond = cond[:len(cond)-len("THEN")]
+			}
+			if strings.HasPrefix(upper, "IF ") || strings.HasPrefix(upper, "IF(") || strings.HasPrefix(upper, "LOOP WHILE") {
+				checkUnaryNot(st.Line, cond)
 			}
 			usesIn(st.Line, cond)
 			continue
