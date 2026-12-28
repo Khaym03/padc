@@ -84,17 +84,30 @@ type IOVariable struct {
 	Source       string    `json:"source"`
 }
 
+// ParamIssue describes a mismatch between flow.io.json and PAD's saved local subflow parameters.
+type ParamIssue struct {
+	Kind      string `json:"kind"`               // "swapped", "missing", "extra", "typo"
+	Direction string `json:"direction"`          // "input" or "output" (expected direction; PAD direction for "extra")
+	Name      string `json:"name"`               // Expected name (or PAD name when Kind == "extra")
+	PADName   string `json:"pad_name,omitempty"` // Actual name in PAD for "swapped", "typo", or "extra"
+	PADDir    string `json:"pad_dir,omitempty"`  // Actual direction in PAD ("input"/"output") for "swapped"/"extra"
+}
+
 // IOSubflow is a merged subflow entry combining flow.io.json, flow.meta.json, and subflows/*.robin.
 type IOSubflow struct {
-	Name         string    `json:"name"`
-	Scope        string    `json:"scope,omitempty"` // "global" or "local"
-	File         string    `json:"file,omitempty"`
-	Description  string    `json:"description,omitempty"`
-	Signature    string    `json:"signature,omitempty"`
-	InputParams  []string  `json:"input_params,omitempty"`
-	OutputParams []string  `json:"output_params,omitempty"`
-	State        UnitState `json:"state"`
-	Source       string    `json:"source"`
+	Name            string       `json:"name"`
+	Scope           string       `json:"scope,omitempty"` // "global" or "local"
+	PADScope        string       `json:"pad_scope,omitempty"`
+	File            string       `json:"file,omitempty"`
+	Description     string       `json:"description,omitempty"`
+	Signature       string       `json:"signature,omitempty"`
+	InputParams     []string     `json:"input_params,omitempty"`
+	OutputParams    []string     `json:"output_params,omitempty"`
+	PADInputParams  []string     `json:"pad_input_params,omitempty"`
+	PADOutputParams []string     `json:"pad_output_params,omitempty"`
+	ParamIssues     []ParamIssue `json:"param_issues,omitempty"`
+	State           UnitState    `json:"state"`
+	Source          string       `json:"source"`
 }
 
 // FlowIO merges flow.io.json (AI-authored), flow.meta.json (PAD-exported), and disk subflows/*.robin.
@@ -386,6 +399,7 @@ func mergeIOSubflows(manifest []IOSubflowManifest, meta []exporter.SubflowMeta, 
 
 		msf, inMeta := metaByName[key]
 		hasParams := len(manifestInputs)+len(manifestOutputs) > 0
+		manifestSpecifiedParams := hasParams || ms.Inputs != nil || ms.Outputs != nil
 		du, onDisk := diskByName[key]
 
 		sf := IOSubflow{
@@ -402,6 +416,9 @@ func mergeIOSubflows(manifest []IOSubflowManifest, meta []exporter.SubflowMeta, 
 			if msf.IsGlobal {
 				padScope = config.ScopeGlobal
 			}
+			sf.PADScope = padScope
+			sf.PADInputParams = msf.InputParams
+			sf.PADOutputParams = msf.OutputParams
 			if (wantScope != "" || hasParams) && sf.Scope != padScope {
 				sf.State = StateModified
 			} else {
@@ -409,15 +426,14 @@ func mergeIOSubflows(manifest []IOSubflowManifest, meta []exporter.SubflowMeta, 
 			}
 			sf.File = msf.File
 			sf.Signature = msf.Signature
-			if len(manifestInputs) == 0 {
+			if !manifestSpecifiedParams {
 				sf.InputParams = msf.InputParams
-			} else if sf.Scope == config.ScopeLocal && !equalStringSlicesFold(manifestInputs, msf.InputParams) {
-				sf.State = StateModified
-			}
-			if len(manifestOutputs) == 0 {
 				sf.OutputParams = msf.OutputParams
-			} else if sf.Scope == config.ScopeLocal && !equalStringSlicesFold(manifestOutputs, msf.OutputParams) {
-				sf.State = StateModified
+			} else if sf.Scope == config.ScopeLocal && padScope == config.ScopeLocal {
+				sf.ParamIssues = diffSubflowParams(sf.InputParams, sf.OutputParams, msf.InputParams, msf.OutputParams)
+				if len(sf.ParamIssues) > 0 {
+					sf.State = StateModified
+				}
 			}
 		}
 		if onDisk && sf.File == "" {
@@ -464,14 +480,182 @@ func subflowScope(declared string, hasParams bool, preferred string) string {
 	}
 }
 
-func equalStringSlicesFold(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
+// diffSubflowParams compares expected local subflow parameters (flow.io.json) against PAD's saved
+// parameters (flow.meta.json) across 5 passes so swapped directions, typos, missing, and extra
+// parameters are pinpointed accurately.
+func diffSubflowParams(wantIn, wantOut, padIn, padOut []string) []ParamIssue {
+	type entry struct {
+		dir     string
+		name    string
+		norm    string
+		matched bool
 	}
-	for i := range a {
-		if !strings.EqualFold(strings.TrimSpace(a[i]), strings.TrimSpace(b[i])) {
-			return false
+	makeEntries := func(dir string, raw []string) []entry {
+		out := make([]entry, 0, len(raw))
+		for _, s := range raw {
+			trimmed := strings.TrimSpace(s)
+			if trimmed == "" {
+				continue
+			}
+			out = append(out, entry{dir: dir, name: trimmed, norm: strings.ToLower(trimmed)})
+		}
+		return out
+	}
+
+	wIn := makeEntries("input", wantIn)
+	wOut := makeEntries("output", wantOut)
+	pIn := makeEntries("input", padIn)
+	pOut := makeEntries("output", padOut)
+
+	// Pass 1: exact same-direction matches.
+	matchExact := func(want, pad []entry) {
+		for i := range want {
+			if want[i].matched {
+				continue
+			}
+			for j := range pad {
+				if pad[j].matched {
+					continue
+				}
+				if want[i].norm == pad[j].norm {
+					want[i].matched = true
+					pad[j].matched = true
+					break
+				}
+			}
 		}
 	}
-	return true
+	matchExact(wIn, pIn)
+	matchExact(wOut, pOut)
+
+	var issues []ParamIssue
+
+	// Pass 2: exact opposite-direction matches (swapped).
+	matchSwapped := func(want, pad []entry) {
+		for i := range want {
+			if want[i].matched {
+				continue
+			}
+			for j := range pad {
+				if pad[j].matched {
+					continue
+				}
+				if want[i].norm == pad[j].norm {
+					want[i].matched = true
+					pad[j].matched = true
+					issues = append(issues, ParamIssue{
+						Kind:      "swapped",
+						Direction: want[i].dir,
+						Name:      want[i].name,
+						PADName:   pad[j].name,
+						PADDir:    pad[j].dir,
+					})
+					break
+				}
+			}
+		}
+	}
+	matchSwapped(wIn, pOut)
+	matchSwapped(wOut, pIn)
+
+	// Pass 3: near-typo matches using rune Levenshtein distance.
+	matchFuzzy := func(want, pad []entry, kind string) {
+		for i := range want {
+			if want[i].matched {
+				continue
+			}
+			bestIdx := -1
+			bestDist := 0
+			for j := range pad {
+				if pad[j].matched {
+					continue
+				}
+				maxLen := max(len([]rune(want[i].norm)), len([]rune(pad[j].norm)))
+				maxDist := 1
+				if maxLen >= 5 {
+					maxDist = 2
+				}
+				d := runeLevenshtein(want[i].norm, pad[j].norm)
+				if d > 0 && d <= maxDist && (bestIdx == -1 || d < bestDist) {
+					bestIdx = j
+					bestDist = d
+				}
+			}
+			if bestIdx >= 0 {
+				want[i].matched = true
+				pad[bestIdx].matched = true
+				iss := ParamIssue{
+					Kind:      kind,
+					Direction: want[i].dir,
+					Name:      want[i].name,
+					PADName:   pad[bestIdx].name,
+				}
+				if kind == "swapped" {
+					iss.PADDir = pad[bestIdx].dir
+				}
+				issues = append(issues, iss)
+			}
+		}
+	}
+	matchFuzzy(wIn, pIn, "typo")
+	matchFuzzy(wOut, pOut, "typo")
+	matchFuzzy(wIn, pOut, "swapped")
+	matchFuzzy(wOut, pIn, "swapped")
+
+	// Pass 4: remaining unmatched wanted params -> missing.
+	for _, list := range [][]entry{wIn, wOut} {
+		for _, e := range list {
+			if !e.matched {
+				issues = append(issues, ParamIssue{
+					Kind:      "missing",
+					Direction: e.dir,
+					Name:      e.name,
+				})
+			}
+		}
+	}
+
+	// Pass 5: remaining unmatched PAD params -> extra.
+	for _, list := range [][]entry{pIn, pOut} {
+		for _, e := range list {
+			if !e.matched {
+				issues = append(issues, ParamIssue{
+					Kind:      "extra",
+					Direction: e.dir,
+					Name:      e.name,
+					PADName:   e.name,
+					PADDir:    e.dir,
+				})
+			}
+		}
+	}
+
+	return issues
+}
+
+func runeLevenshtein(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	if len(ra) == 0 {
+		return len(rb)
+	}
+	if len(rb) == 0 {
+		return len(ra)
+	}
+	prev := make([]int, len(rb)+1)
+	cur := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 0
+			if ra[i-1] != rb[j-1] {
+				cost = 1
+			}
+			cur[j] = min(prev[j]+1, min(cur[j-1]+1, prev[j-1]+cost))
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(rb)]
 }

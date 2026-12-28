@@ -9,6 +9,7 @@ import (
 	"github.com/Khaym03/padc/internal/kb"
 	"github.com/Khaym03/padc/internal/robin"
 	"github.com/Khaym03/padc/internal/service"
+	"github.com/Khaym03/padc/internal/steps"
 )
 
 // Events pushed to the UI.
@@ -46,29 +47,37 @@ type Flow struct {
 
 // Step is one thing to apply in PAD: a variable, a subflow, or Main.
 type Step struct {
-	Key         string            `json:"key"`
-	Kind        string            `json:"kind"` // "variable", "subflow" or "main".
-	Name        string            `json:"name"`
-	Direction   string            `json:"direction,omitempty"`
-	Scope       string            `json:"scope,omitempty"`
-	Description string            `json:"description,omitempty"`
-	State       service.UnitState `json:"state"`
-	Pending     bool              `json:"pending"`
-	Copied      bool              `json:"copied"` // Its current content was copied; waiting for PAD to save it.
-	HasCode     bool              `json:"hasCode"`
-	RelPath     string            `json:"relPath,omitempty"`
-	Errors      int               `json:"errors"`
-	Warnings    int               `json:"warnings"`
-	Start       int               `json:"start"` // First field worth copying.
-	Fields      []Field           `json:"fields"`
+	Key          string                `json:"key"`
+	Kind         string                `json:"kind"` // "variable", "subflow" or "main".
+	Name         string                `json:"name"`
+	Direction    string                `json:"direction,omitempty"`
+	Scope        string                `json:"scope,omitempty"`
+	PADScope     string                `json:"padScope,omitempty"`
+	ScopeChanged bool                  `json:"scopeChanged,omitempty"`
+	CodeChanged  bool                  `json:"codeChanged,omitempty"`
+	ParamIssues  []service.ParamIssue  `json:"paramIssues,omitempty"`
+	Mistake      *service.PasteMistake `json:"mistake,omitempty"`
+	Description  string                `json:"description,omitempty"`
+	State        service.UnitState     `json:"state"`
+	Pending      bool                  `json:"pending"`
+	Copied       bool                  `json:"copied"` // Its current content was copied; waiting for PAD to save it.
+	HasCode      bool                  `json:"hasCode"`
+	RelPath      string                `json:"relPath,omitempty"`
+	Errors       int                   `json:"errors"`
+	Warnings     int                   `json:"warnings"`
+	Start        int                   `json:"start"` // First field worth copying.
+	Fields       []Field               `json:"fields"`
 }
 
 // Field is one copyable value of a step.
 type Field struct {
-	Label string `json:"label"`
-	Value string `json:"value"`
-	Code  bool   `json:"code"`
-	Ref   bool   `json:"ref"` // Shown for reference: chosen in PAD rather than pasted.
+	Label   string            `json:"label"`
+	Value   string            `json:"value"`
+	Code    bool              `json:"code"`
+	Ref     bool              `json:"ref"` // Shown for reference: chosen in PAD rather than pasted.
+	Status  steps.FieldStatus `json:"status,omitempty"`
+	PADName string            `json:"padName,omitempty"`
+	PADDir  string            `json:"padDir,omitempty"`
 }
 
 // DetectedFlow is a flow found in PAD's local cache, most recently saved first.

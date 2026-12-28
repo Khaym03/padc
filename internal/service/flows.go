@@ -146,12 +146,19 @@ type StatusRequest struct {
 	OutDir string
 }
 
+// PasteMistake identifies a recognizable copy-paste mistake detected in PAD's saved script.
+type PasteMistake struct {
+	Kind       string `json:"kind"`                  // "wrong_unit" or "appended"
+	SourceUnit string `json:"source_unit,omitempty"` // Local unit whose code appears in PAD here (for "wrong_unit")
+}
+
 // UnitStatus reports the sync state of a single exported Robin unit.
 type UnitStatus struct {
-	Name    string    `json:"name"`
-	RelPath string    `json:"rel_path"`
-	State   UnitState `json:"state"`
-	Hint    string    `json:"hint,omitempty"`
+	Name    string        `json:"name"`
+	RelPath string        `json:"rel_path"`
+	State   UnitState     `json:"state"`
+	Hint    string        `json:"hint,omitempty"`
+	Mistake *PasteMistake `json:"mistake,omitempty"`
 }
 
 // FlowStatus groups unit sync states for an exported flow folder.
@@ -210,6 +217,7 @@ func (s *Service) Status(req StatusRequest) (StatusReport, error) {
 
 		syncState := exporter.LoadSyncState(fd)
 		var liveUnits map[string]string
+		var liveBodies map[string]string
 		if meta, err := readFlowMetaFile(fd); err == nil {
 			fs.FlowID = meta.FlowID
 			if meta.FlowID != "" {
@@ -218,22 +226,40 @@ func (s *Service) Status(req StatusRequest) (StatusReport, error) {
 					liveUnits = map[string]string{
 						"main.robin": exporter.HashContent([]byte(parsed.Main)),
 					}
+					liveBodies = map[string]string{
+						"main.robin": normalizeCompare(parsed.Main),
+					}
 					for _, sf := range parsed.Subflows {
 						san := exporter.SanitizeFileName(sf.Name, sf.Name)
-						liveUnits[strings.ToLower("subflows/"+san+".robin")] = exporter.HashContent([]byte(sf.Body))
+						key := strings.ToLower("subflows/" + san + ".robin")
+						liveUnits[key] = exporter.HashContent([]byte(sf.Body))
+						liveBodies[key] = normalizeCompare(sf.Body)
 					}
 				}
 			}
 		}
 
-		for _, u := range listExportedUnits(fd) {
+		exported := listExportedUnits(fd)
+		localUnits := make([]localUnitData, 0, len(exported))
+		for _, u := range exported {
 			raw, err := os.ReadFile(u.Path)
 			if err != nil {
 				continue
 			}
-			diskHash := exporter.HashContent(raw)
+			localUnits = append(localUnits, localUnitData{
+				unit:     u,
+				diskHash: exporter.HashContent(raw),
+				diskBody: normalizeCompare(string(raw)),
+			})
+		}
+
+		for _, lu := range localUnits {
+			u := lu.unit
+			diskHash := lu.diskHash
+			relKey := strings.ToLower(u.RelPath)
 			syncedHash, hasSynced := syncState.UnitHashes[u.RelPath]
-			liveHash, hasLive := liveUnits[strings.ToLower(u.RelPath)]
+			liveHash, hasLive := liveUnits[relKey]
+			liveBody := liveBodies[relKey]
 
 			localEdited := hasSynced && diskHash != syncedHash
 			padChanged := hasLive && hasSynced && liveHash != syncedHash
@@ -244,6 +270,9 @@ func (s *Service) Status(req StatusRequest) (StatusReport, error) {
 			us := UnitStatus{
 				Name:    u.Name,
 				RelPath: u.RelPath,
+			}
+			if hasLive && diskHash != liveHash {
+				us.Mistake = detectPasteMistake(lu, localUnits, liveHash, liveBody, localEdited)
 			}
 			switch {
 			case !hasSynced && !hasLive:
@@ -273,6 +302,47 @@ func (s *Service) Status(req StatusRequest) (StatusReport, error) {
 	}
 
 	return report, nil
+}
+
+type localUnitData struct {
+	unit     ExportedUnit
+	diskHash string
+	diskBody string
+}
+
+func detectPasteMistake(cur localUnitData, all []localUnitData, liveHash, liveBody string, localEdited bool) *PasteMistake {
+	if liveBody != "" {
+		var match *localUnitData
+		matches := 0
+		for i := range all {
+			other := &all[i]
+			if other.unit.RelPath == cur.unit.RelPath || other.diskBody == "" {
+				continue
+			}
+			if other.diskHash == liveHash {
+				match = other
+				matches++
+			}
+		}
+		if matches == 1 {
+			return &PasteMistake{
+				Kind:       "wrong_unit",
+				SourceUnit: match.unit.Name,
+			}
+		}
+	}
+
+	if cur.diskBody != "" && len(liveBody) > len(cur.diskBody) {
+		if strings.Count(liveBody, cur.diskBody) >= 2 {
+			return &PasteMistake{Kind: "appended"}
+		}
+		if localEdited && strings.Contains(liveBody, cur.diskBody) {
+			if rem := strings.Replace(liveBody, cur.diskBody, "", 1); strings.TrimSpace(rem) != "" {
+				return &PasteMistake{Kind: "appended"}
+			}
+		}
+	}
+	return nil
 }
 
 // WatchRequest configures live watching and auto-exporting of local PAD directories.

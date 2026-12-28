@@ -14,11 +14,29 @@ export interface Preferences {
   onboarded: boolean
 }
 
+export type FieldStatus = "" | "synced" | "missing" | "swapped" | "typo"
+
+export interface ParamIssue {
+  kind: "swapped" | "missing" | "extra" | "typo"
+  direction: "input" | "output"
+  name: string
+  pad_name?: string
+  pad_dir?: "input" | "output"
+}
+
+export interface PasteMistake {
+  kind: "wrong_unit" | "appended"
+  source_unit?: string
+}
+
 export interface Field {
   label: string
   value: string
   code: boolean
   ref: boolean
+  status?: FieldStatus
+  padName?: string
+  padDir?: string
 }
 
 export interface Step {
@@ -27,6 +45,11 @@ export interface Step {
   name: string
   direction?: "input" | "output"
   scope?: Scope
+  padScope?: string
+  scopeChanged?: boolean
+  codeChanged?: boolean
+  paramIssues?: ParamIssue[]
+  mistake?: PasteMistake
   description?: string
   state: UnitState
   pending: boolean

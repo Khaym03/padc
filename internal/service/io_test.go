@@ -3,6 +3,7 @@ package service
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -232,4 +233,84 @@ SET X TO 1
 	if len(f.Subflows) != 1 || f.Subflows[0].State != StateModified || len(f.Subflows[0].InputParams) != 2 || len(f.Subflows[0].OutputParams) != 1 {
 		t.Fatalf("expected SF_A MODIFIED with merged params, got %+v", f.Subflows)
 	}
+}
+
+func TestDiffSubflowParamsAndFlowIO(t *testing.T) {
+	t.Run("swapped output put in inputs", func(t *testing.T) {
+		issues := diffSubflowParams([]string{"ConfigPath"}, []string{"Cfg"}, []string{"ConfigPath", "Cfg"}, nil)
+		want := []ParamIssue{{Kind: "swapped", Direction: "output", Name: "Cfg", PADName: "Cfg", PADDir: "input"}}
+		if !slices.Equal(issues, want) {
+			t.Fatalf("got %+v, want %+v", issues, want)
+		}
+	})
+
+	t.Run("typo missing and extra", func(t *testing.T) {
+		issues := diffSubflowParams(
+			[]string{"ConfigPath", "Env"},
+			[]string{"OutErr"},
+			[]string{"ConfgPath", "Legacy"},
+			[]string{"OutErr"},
+		)
+		want := []ParamIssue{
+			{Kind: "typo", Direction: "input", Name: "ConfigPath", PADName: "ConfgPath"},
+			{Kind: "missing", Direction: "input", Name: "Env"},
+			{Kind: "extra", Direction: "input", Name: "Legacy", PADName: "Legacy", PADDir: "input"},
+		}
+		if !slices.Equal(issues, want) {
+			t.Fatalf("got %+v, want %+v", issues, want)
+		}
+	})
+
+	t.Run("swapped with typo", func(t *testing.T) {
+		issues := diffSubflowParams(nil, []string{"ResultObj"}, []string{"ResltObj"}, nil)
+		want := []ParamIssue{{Kind: "swapped", Direction: "output", Name: "ResultObj", PADName: "ResltObj", PADDir: "input"}}
+		if !slices.Equal(issues, want) {
+			t.Fatalf("got %+v, want %+v", issues, want)
+		}
+	})
+
+	t.Run("reordered identical params stay synced", func(t *testing.T) {
+		flowsDir := t.TempDir()
+		fd := filepath.Join(flowsDir, "OrderTest")
+		if err := os.MkdirAll(fd, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(fd, "Main.robin"), []byte("SET X TO 1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		meta := `{
+  "flow_id": "id-o",
+  "flow_name": "OrderTest",
+  "subflows": [
+    {"name": "SF_Work", "file": "subflows/SF_Work.robin", "input_params": ["B", "A"], "output_params": ["Y", "X"]},
+    {"name": "SF_OutOnly", "file": "subflows/SF_OutOnly.robin", "input_params": ["Cfg"], "output_params": []}
+  ]
+}`
+		if err := os.WriteFile(filepath.Join(fd, "flow.meta.json"), []byte(meta), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ioJSON := `{
+  "subflows": [
+    {"name": "SF_Work", "inputs": ["A", "b"], "outputs": ["X", "Y"]},
+    {"name": "SF_OutOnly", "outputs": ["Cfg"]}
+  ]
+}`
+		if err := os.WriteFile(filepath.Join(fd, FlowIOFileName), []byte(ioJSON), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		svc := New(Options{FlowsDir: flowsDir})
+		rep, err := svc.FlowIO(FlowIORequest{Flow: "OrderTest", OutDir: flowsDir})
+		if err != nil {
+			t.Fatalf("FlowIO error: %v", err)
+		}
+		sfWork := rep.Flows[0].Subflows[0]
+		if sfWork.State != StateSynced || len(sfWork.ParamIssues) != 0 {
+			t.Fatalf("SF_Work should be SYNCED with no issues, got %+v", sfWork)
+		}
+		sfOutOnly := rep.Flows[0].Subflows[1]
+		wantIssues := []ParamIssue{{Kind: "swapped", Direction: "output", Name: "Cfg", PADName: "Cfg", PADDir: "input"}}
+		if sfOutOnly.State != StateModified || !slices.Equal(sfOutOnly.ParamIssues, wantIssues) {
+			t.Fatalf("SF_OutOnly mismatch: got %+v, want issues %+v", sfOutOnly, wantIssues)
+		}
+	})
 }

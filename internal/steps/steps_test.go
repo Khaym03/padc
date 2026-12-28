@@ -103,3 +103,68 @@ func TestSubflowScopeDecidesParameterFields(t *testing.T) {
 		t.Errorf("local fields = %v, want %v", got, want)
 	}
 }
+
+func TestSubflowStepSkipsSyncedParamsAndCode(t *testing.T) {
+	unit := Unit{
+		FlowName: "Orders",
+		UnitName: "SF_Work",
+		RelPath:  "subflows/SF_Work.robin",
+		State:    service.StateSynced,
+	}
+	sf := service.IOSubflow{
+		Name:            "SF_Work",
+		Scope:           "local",
+		PADScope:        "local",
+		InputParams:     []string{"OkIn", "TypoIn"},
+		OutputParams:    []string{"SwappedOut", "MissingOut"},
+		PADInputParams:  []string{"OkIn", "TypoIn_x", "SwappedOut"},
+		PADOutputParams: []string{},
+		ParamIssues: []service.ParamIssue{
+			{Kind: "typo", Direction: "input", Name: "TypoIn", PADName: "TypoIn_x"},
+			{Kind: "swapped", Direction: "output", Name: "SwappedOut", PADName: "SwappedOut", PADDir: "input"},
+			{Kind: "missing", Direction: "output", Name: "MissingOut"},
+		},
+		State: service.StateModified,
+	}
+
+	s := unitStep(KindSubflow, unit, sf)
+	if s.ScopeChanged {
+		t.Errorf("expected ScopeChanged=false when both are local")
+	}
+	if s.CodeChanged {
+		t.Errorf("expected CodeChanged=false when unit is synced")
+	}
+	if got := s.Fields[s.Start].Value; got != "TypoIn" {
+		t.Fatalf("expected Start at TypoIn, got index %d (%+v)", s.Start, s.Fields[s.Start])
+	}
+
+	var visited []string
+	for i := s.Start; ; {
+		visited = append(visited, s.Fields[i].Value)
+		next := s.NextField(i)
+		if next == i {
+			break
+		}
+		i = next
+	}
+	if want := []string{"TypoIn", "SwappedOut", "MissingOut"}; !slices.Equal(visited, want) {
+		t.Fatalf("visited %v, want %v", visited, want)
+	}
+
+	// Verify per-field statuses.
+	if s.Fields[0].Status != FieldSynced || s.Fields[1].Status != FieldSynced || s.Fields[2].Status != FieldSynced {
+		t.Errorf("expected Name/Scope/OkIn synced, got %+v", s.Fields[:3])
+	}
+	if s.Fields[3].Status != FieldTypo || s.Fields[3].PADName != "TypoIn_x" {
+		t.Errorf("expected TypoIn typo, got %+v", s.Fields[3])
+	}
+	if s.Fields[4].Status != FieldSwapped || s.Fields[4].PADDir != "input" {
+		t.Errorf("expected SwappedOut swapped, got %+v", s.Fields[4])
+	}
+	if s.Fields[5].Status != FieldMissing {
+		t.Errorf("expected MissingOut missing, got %+v", s.Fields[5])
+	}
+	if s.Fields[6].Status != FieldSynced {
+		t.Errorf("expected Code synced, got %+v", s.Fields[6])
+	}
+}
