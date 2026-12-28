@@ -130,7 +130,7 @@ func run() error {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	go func() {
-		for _, delay := range []time.Duration{900 * time.Millisecond, 1500 * time.Millisecond} {
+		for _, delay := range []time.Duration{2000 * time.Millisecond, 3000 * time.Millisecond} {
 			select {
 			case <-ctx.Done():
 				return

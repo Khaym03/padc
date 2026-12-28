@@ -570,3 +570,54 @@ func TestHotkeyLifecycleAndCleanup(t *testing.T) {
 		t.Fatalf("expected Run to stop hotkey on cancel, stopped=%d", hk.stopped)
 	}
 }
+
+func TestStartBeforeRefreshHasNonNilCollections(t *testing.T) {
+	f := newFixture(t)
+	raw, err := json.Marshal(f.api.Start())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Snapshot map[string]json.RawMessage `json:"snapshot"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"flows", "detected", "connections"} {
+		if got := strings.TrimSpace(string(payload.Snapshot[key])); got != "[]" {
+			t.Errorf("snapshot.%s = %s, want []", key, got)
+		}
+	}
+	var flowsDir string
+	if err := json.Unmarshal(payload.Snapshot["flowsDir"], &flowsDir); err != nil || flowsDir == "" {
+		t.Errorf("snapshot.flowsDir = %q (err=%v), want non-empty path", flowsDir, err)
+	}
+}
+
+func TestRelativeFlowsDirFallsBackToDefault(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.Default()
+	cfg.FlowsDir = "./flows"
+	cfgPath := filepath.Join(root, "config.toml")
+	if err := config.Save(cfgPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	api, err := New(Options{
+		ConfigPath:      cfgPath,
+		PreferencesPath: filepath.Join(root, "preferences.toml"),
+		Service: service.Options{
+			WorkspaceDirs:         []string{filepath.Join(root, "pad")},
+			GlobalNamesPath:       filepath.Join(root, "names.json"),
+			GlobalConnectionsPath: filepath.Join(root, "conns.json"),
+			Clipboard:             &clipboard{},
+		},
+	}, noHost{}, NewUpdates(nil, "dev"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := api.Start().Snapshot.FlowsDir
+	want := config.DefaultFlowsDirPath()
+	if !filepath.IsAbs(got) || got != want {
+		t.Fatalf("FlowsDir = %q, want absolute default %q", got, want)
+	}
+}

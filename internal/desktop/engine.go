@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Khaym03/padc/internal/clippack"
 	"github.com/Khaym03/padc/internal/config"
 	"github.com/Khaym03/padc/internal/exporter"
 	"github.com/Khaym03/padc/internal/hotkey"
@@ -88,7 +89,18 @@ func newEngine(opts Options) (*engine, error) {
 	if e.cfg, cfgErr = config.Load(opts.ConfigPath); cfgErr != nil {
 		e.cfg = config.Default()
 	}
+	if !filepath.IsAbs(e.cfg.FlowsDir) {
+		if def := config.DefaultFlowsDirPath(); filepath.IsAbs(def) {
+			e.cfg.FlowsDir = def
+		}
+	}
 	e.prefs, prefsErr = config.LoadPreferences(opts.PreferencesPath)
+	e.snapshot = Snapshot{
+		FlowsDir:    e.cfg.FlowsDir,
+		Flows:       []Flow{},
+		Detected:    []DetectedFlow{},
+		Connections: []clippack.ConnectionRef{},
+	}
 	if err := errors.Join(cfgErr, prefsErr); err != nil {
 		e.snapshot.Error = err.Error()
 	}
@@ -354,7 +366,12 @@ func (e *engine) current() Snapshot {
 
 func (e *engine) compute(svc *service.Service) (Snapshot, []steps.Flow) {
 	e.mu.Lock()
-	snap := Snapshot{FlowsDir: e.cfg.FlowsDir, Flows: []Flow{}, Detected: []DetectedFlow{}}
+	snap := Snapshot{
+		FlowsDir:    e.cfg.FlowsDir,
+		Flows:       []Flow{},
+		Detected:    []DetectedFlow{},
+		Connections: []clippack.ConnectionRef{},
+	}
 	e.mu.Unlock()
 	var problems []error
 
@@ -430,8 +447,10 @@ func (e *engine) compute(svc *service.Service) (Snapshot, []steps.Flow) {
 		})
 	}
 
-	if snap.Connections, err = svc.Connections(service.ConnectionsRequest{}); err != nil {
+	if conns, err := svc.Connections(service.ConnectionsRequest{}); err != nil {
 		problems = append(problems, err)
+	} else if conns != nil {
+		snap.Connections = conns
 	}
 	if snap.KB, err = svc.KBInfo(); err != nil {
 		problems = append(problems, err)

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { Flow, Snapshot, Step } from "./api"
-import { currentStep, fieldGroupMeta, isSwitchingToOutputs, nextStep, planHotkeyAction, stepStatus, useData, useUI } from "./stores"
+import { currentFlow, currentStep, fieldGroupMeta, isSwitchingToOutputs, nextStep, planHotkeyAction, stepStatus, useData, useUI } from "./stores"
 
 const step = (key: string, over: Partial<Step> = {}): Step => ({
   key,
@@ -27,6 +27,45 @@ describe("snapshots", () => {
     useData.getState().setSnapshot(snap(5, "new"))
     useData.getState().setSnapshot(snap(4, "old"))
     expect(useData.getState().snapshot.flowsDir).toBe("new")
+  })
+
+  it("normalizes null collections from backend snapshots and tolerates nullish flows in currentFlow", () => {
+    const base = useData.getState().snapshot
+    const nextRev = base.revision + 10
+    useData.getState().start({
+      version: "dev",
+      preferences: useData.getState().preferences,
+      cli: useData.getState().cli,
+      hotkey: useData.getState().hotkey,
+      update: { state: "idle", percent: 0 },
+      snapshot: {
+        ...base,
+        revision: nextRev,
+        flows: null as unknown as Flow[],
+        detected: null as unknown as Snapshot["detected"],
+        connections: null as unknown as Snapshot["connections"],
+      },
+    })
+    const started = useData.getState().snapshot
+    expect(started.flows).toEqual([])
+    expect(started.detected).toEqual([])
+    expect(started.connections).toEqual([])
+
+    useData.getState().setSnapshot({
+      ...started,
+      revision: nextRev + 1,
+      flows: null as unknown as Flow[],
+      detected: null as unknown as Snapshot["detected"],
+      connections: null as unknown as Snapshot["connections"],
+    })
+    const updated = useData.getState().snapshot
+    expect(updated.flows).toEqual([])
+    expect(updated.detected).toEqual([])
+    expect(updated.connections).toEqual([])
+
+    expect(currentFlow(null, "")).toBeUndefined()
+    expect(currentFlow(undefined, "f")).toBeUndefined()
+    expect(currentFlow([], "f")).toBeUndefined()
   })
 })
 

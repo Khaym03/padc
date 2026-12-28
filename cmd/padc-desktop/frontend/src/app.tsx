@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react"
+import { Window } from "@wailsio/runtime"
+import { Component, type ErrorInfo, type ReactNode, useEffect, useState } from "react"
 import { Toaster } from "sonner"
 
 import { Nav } from "@/components/nav"
@@ -51,7 +52,59 @@ function useDarkMode(theme: Theme): boolean {
   return dark
 }
 
+class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Uncaught UI error:", error, info)
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="bg-background text-foreground flex h-full flex-col">
+          <header className="bg-chrome window-drag flex h-10 shrink-0 items-center justify-between border-b pl-3">
+            <span className="font-mono text-sm font-semibold tracking-tight">padc</span>
+            <button
+              type="button"
+              className="window-no-drag hover:bg-accent flex h-full w-11 items-center justify-center text-xs"
+              aria-label="Close"
+              onClick={() => void Window.Close()}
+            >
+              ×
+            </button>
+          </header>
+          <main className="flex flex-1 flex-col items-start gap-4 p-6">
+            <h1 className="text-lg font-semibold">Unexpected error</h1>
+            <p className="selectable text-destructive text-sm break-words">{this.state.error.message || String(this.state.error)}</p>
+            <button
+              type="button"
+              className="border-border bg-secondary text-secondary-foreground hover:bg-accent rounded-md border px-3 py-1.5 text-sm font-medium"
+              onClick={() => location.reload()}
+            >
+              Reload
+            </button>
+          </main>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
 export function App() {
+  return (
+    <AppErrorBoundary>
+      <AppContent />
+    </AppErrorBoundary>
+  )
+}
+
+function AppContent() {
   const failure = useBackend()
   const ready = useData((s) => s.ready)
   const { theme, onboarded, language } = useData((s) => s.preferences)

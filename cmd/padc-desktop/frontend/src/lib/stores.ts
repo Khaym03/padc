@@ -18,6 +18,22 @@ interface DataStore {
   setHotkey: (h: HotkeyStatus) => void
 }
 
+function normalizeSnapshot(s: Snapshot): Snapshot {
+  return {
+    ...s,
+    flows: (s.flows ?? []).map((f) => ({
+      ...f,
+      steps: (f.steps ?? []).map((st) => ({
+        ...st,
+        fields: st.fields ?? [],
+      })),
+      diagnostics: f.diagnostics ?? [],
+    })),
+    detected: s.detected ?? [],
+    connections: s.connections ?? [],
+  }
+}
+
 export const useData = create<DataStore>()((set) => ({
   ready: false,
   version: "",
@@ -33,16 +49,20 @@ export const useData = create<DataStore>()((set) => ({
     kb: { source: "", version: "", pad_build: "", action_count: 0 },
   },
   start: (b) =>
-    set((cur) => ({
-      ready: true,
-      version: b.version,
-      preferences: b.preferences,
-      cli: b.cli,
-      hotkey: b.hotkey,
-      // An event may have arrived while the first call was in flight.
-      snapshot: b.snapshot.revision >= cur.snapshot.revision ? b.snapshot : cur.snapshot,
-    })),
-  setSnapshot: (snapshot) => set((cur) => (snapshot.revision > cur.snapshot.revision ? { snapshot } : cur)),
+    set((cur) => {
+      const incoming = normalizeSnapshot(b.snapshot)
+      return {
+        ready: true,
+        version: b.version,
+        preferences: b.preferences,
+        cli: b.cli,
+        hotkey: b.hotkey,
+        // An event may have arrived while the first call was in flight.
+        snapshot: incoming.revision >= cur.snapshot.revision ? incoming : cur.snapshot,
+      }
+    }),
+  setSnapshot: (snapshot) =>
+    set((cur) => (snapshot.revision > cur.snapshot.revision ? { snapshot: normalizeSnapshot(snapshot) } : cur)),
   setPreferences: (preferences) => set({ preferences }),
   setHotkey: (hotkey) => set({ hotkey }),
 }))
@@ -187,8 +207,9 @@ export function stepStatus(s: Pick<Step, "state" | "copied">): StepStatus {
   }
 }
 
-export function currentFlow(flows: Flow[], name: string): Flow | undefined {
-  return flows.find((f) => f.name === name) ?? flows[0]
+export function currentFlow(flows: Flow[] | null | undefined, name: string): Flow | undefined {
+  const list = flows ?? []
+  return list.find((f) => f.name === name) ?? list[0]
 }
 
 /** The selected step, or the first one left to do when it is gone or none was selected. */
