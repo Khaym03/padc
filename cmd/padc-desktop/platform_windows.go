@@ -2,6 +2,11 @@
 
 package main
 
-import "github.com/Khaym03/padc/internal/desktop"
+import (
+	"github.com/Khaym03/padc/internal/desktop"
+	"github.com/Khaym03/padc/internal/hotkey"
+)
 
-func configurePlatform(*desktop.Options) {}
+func configurePlatform(o *desktop.Options) {
+	o.Hotkey = hotkey.NewWindows()
+}

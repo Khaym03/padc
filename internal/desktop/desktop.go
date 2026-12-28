@@ -16,7 +16,15 @@ import (
 const (
 	EventSnapshot = "padc:snapshot" // Payload: Snapshot.
 	EventUpdate   = "padc:update"   // Payload: UpdateStatus.
+	EventHotkey   = "padc:hotkey"   // Global copy-next hotkey pressed.
 )
+
+// HotkeyStatus reports whether the global copy-next hotkey is available and armed.
+type HotkeyStatus struct {
+	Supported bool   `json:"supported"`
+	Enabled   bool   `json:"enabled"`
+	Combo     string `json:"combo"`
+}
 
 // Snapshot is the whole state the UI draws. Revision grows with every change, so a late
 // snapshot can be recognized and dropped.

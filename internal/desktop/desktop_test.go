@@ -16,6 +16,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 
 	"github.com/Khaym03/padc/internal/config"
+	"github.com/Khaym03/padc/internal/hotkey"
 	"github.com/Khaym03/padc/internal/service"
 )
 
@@ -489,5 +490,83 @@ func TestSnapshotPropagatesParamIssuesScopeChangedAndMistake(t *testing.T) {
 	}
 	if sfB.Mistake == nil || sfB.Mistake.Kind != "wrong_unit" || sfB.Mistake.SourceUnit != "SF_A" {
 		t.Fatalf("SF_B Mistake = %+v, want wrong_unit from SF_A", sfB.Mistake)
+	}
+}
+
+type fakeHotkey struct {
+	mu      sync.Mutex
+	started int
+	stopped int
+	trigger func()
+}
+
+func (h *fakeHotkey) Supported() bool { return true }
+func (h *fakeHotkey) Combo() string   { return hotkey.DefaultCombo }
+func (h *fakeHotkey) Start(onTrigger func()) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.started++
+	h.trigger = onTrigger
+	return nil
+}
+func (h *fakeHotkey) Stop() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.stopped++
+	h.trigger = nil
+	return nil
+}
+
+func TestHotkeyLifecycleAndCleanup(t *testing.T) {
+	f := newFixture(t)
+	hk := &fakeHotkey{}
+	var hotkeyEvents int
+	var evMu sync.Mutex
+	f.api.engine.opts.Hotkey = hk
+	f.api.engine.opts.Emit = func(event string, _ any) {
+		if event == EventHotkey {
+			evMu.Lock()
+			hotkeyEvents++
+			evMu.Unlock()
+		}
+	}
+
+	if got := f.api.Start().Hotkey; !got.Supported || got.Enabled || got.Combo != hotkey.DefaultCombo {
+		t.Fatalf("initial hotkey status = %+v", got)
+	}
+
+	st, err := f.api.SetHotkey(true)
+	if err != nil || !st.Enabled {
+		t.Fatalf("SetHotkey(true) = (%+v, %v)", st, err)
+	}
+	hk.mu.Lock()
+	tr := hk.trigger
+	hk.mu.Unlock()
+	if tr == nil {
+		t.Fatal("expected trigger callback to be registered")
+	}
+	tr()
+	evMu.Lock()
+	gotEvents := hotkeyEvents
+	evMu.Unlock()
+	if gotEvents != 1 {
+		t.Fatalf("hotkeyEvents = %d, want 1", gotEvents)
+	}
+
+	st, err = f.api.SetHotkey(false)
+	if err != nil || st.Enabled || hk.stopped != 1 {
+		t.Fatalf("SetHotkey(false) = (%+v, %v), stopped=%d", st, err, hk.stopped)
+	}
+
+	if _, err := f.api.SetHotkey(true); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); Run(ctx, f.api) }()
+	cancel()
+	<-done
+	if hk.stopped != 2 {
+		t.Fatalf("expected Run to stop hotkey on cancel, stopped=%d", hk.stopped)
 	}
 }

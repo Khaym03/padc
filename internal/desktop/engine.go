@@ -14,6 +14,7 @@ import (
 
 	"github.com/Khaym03/padc/internal/config"
 	"github.com/Khaym03/padc/internal/exporter"
+	"github.com/Khaym03/padc/internal/hotkey"
 	"github.com/Khaym03/padc/internal/robin"
 	"github.com/Khaym03/padc/internal/service"
 	"github.com/Khaym03/padc/internal/steps"
@@ -34,6 +35,7 @@ type Options struct {
 	ConfigPath      string
 	PreferencesPath string
 	Service         service.Options // FlowsDir and SubflowScope are taken from the user's settings.
+	Hotkey          hotkey.Controller
 	Emit            func(event string, data any)
 	OnStart         func()
 }
@@ -43,6 +45,9 @@ type Options struct {
 type engine struct {
 	opts      Options
 	refreshMu sync.Mutex
+
+	hotkeyMu      sync.Mutex
+	hotkeyEnabled bool
 
 	mu       sync.Mutex
 	svc      *service.Service
@@ -162,6 +167,54 @@ func (e *engine) setFlowsDir(dir string) error {
 	}
 	e.refresh()
 	return nil
+}
+
+func (e *engine) hotkeyStatus() HotkeyStatus {
+	e.hotkeyMu.Lock()
+	defer e.hotkeyMu.Unlock()
+	if e.opts.Hotkey == nil || !e.opts.Hotkey.Supported() {
+		return HotkeyStatus{Supported: false, Enabled: false, Combo: hotkey.DefaultCombo}
+	}
+	return HotkeyStatus{
+		Supported: true,
+		Enabled:   e.hotkeyEnabled,
+		Combo:     e.opts.Hotkey.Combo(),
+	}
+}
+
+func (e *engine) setHotkey(enabled bool) (HotkeyStatus, error) {
+	e.hotkeyMu.Lock()
+	defer e.hotkeyMu.Unlock()
+	if e.opts.Hotkey == nil || !e.opts.Hotkey.Supported() {
+		status := HotkeyStatus{Supported: false, Enabled: false, Combo: hotkey.DefaultCombo}
+		if enabled {
+			return status, hotkey.ErrUnsupported
+		}
+		return status, nil
+	}
+	if enabled {
+		if err := e.opts.Hotkey.Start(func() { e.opts.Emit(EventHotkey, nil) }); err != nil {
+			e.hotkeyEnabled = false
+			return HotkeyStatus{Supported: true, Enabled: false, Combo: e.opts.Hotkey.Combo()}, err
+		}
+		e.hotkeyEnabled = true
+	} else {
+		if err := e.opts.Hotkey.Stop(); err != nil {
+			return HotkeyStatus{Supported: true, Enabled: e.hotkeyEnabled, Combo: e.opts.Hotkey.Combo()}, err
+		}
+		e.hotkeyEnabled = false
+	}
+	return HotkeyStatus{Supported: true, Enabled: e.hotkeyEnabled, Combo: e.opts.Hotkey.Combo()}, nil
+}
+
+func (e *engine) stopHotkey() {
+	e.hotkeyMu.Lock()
+	defer e.hotkeyMu.Unlock()
+	if e.opts.Hotkey == nil || !e.hotkeyEnabled {
+		return
+	}
+	_ = e.opts.Hotkey.Stop()
+	e.hotkeyEnabled = false
 }
 
 // run keeps the snapshot up to date until ctx ends.

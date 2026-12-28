@@ -122,11 +122,18 @@ export interface UpdateStatus {
   checkedAt?: string
 }
 
+export interface HotkeyStatus {
+  supported: boolean
+  enabled: boolean
+  combo: string
+}
+
 export interface Bootstrap {
   version: string
   preferences: Preferences
   snapshot: Snapshot
   update: UpdateStatus
+  hotkey: HotkeyStatus
   cli: { installed: boolean; path: string; otherPath?: string }
 }
 
@@ -207,6 +214,7 @@ export const api = {
   checkForUpdates: () => call<UpdateStatus>("CheckForUpdates"),
   restartToUpdate: () => call<void>("RestartToUpdate"),
   openReleases: () => call<void>("OpenReleases"),
+  setHotkey: (enabled: boolean) => call<HotkeyStatus>("SetHotkey", enabled),
 }
 
 export function onSnapshot(fn: (s: Snapshot) => void) {
@@ -215,6 +223,10 @@ export function onSnapshot(fn: (s: Snapshot) => void) {
 
 export function onUpdate(fn: (s: UpdateStatus) => void) {
   return Events.On("padc:update", (e) => fn(e.data as UpdateStatus))
+}
+
+export function onHotkey(fn: () => void) {
+  return Events.On("padc:hotkey", () => fn())
 }
 
 /** Wails rejects with an Error whose message may be JSON; show only the readable part. */

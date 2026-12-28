@@ -42,6 +42,7 @@ func New(opts Options, host Host, updates *Updates) (*API, error) {
 
 // Run keeps the state and the updates going until ctx ends.
 func Run(ctx context.Context, a *API) {
+	defer a.engine.stopHotkey()
 	go a.updates.run(ctx)
 	a.engine.run(ctx)
 }
@@ -53,6 +54,7 @@ type Bootstrap struct {
 	Preferences config.Preferences `json:"preferences"`
 	Snapshot    Snapshot           `json:"snapshot"`
 	Update      UpdateStatus       `json:"update"`
+	Hotkey      HotkeyStatus       `json:"hotkey"`
 }
 
 // Start returns the state to draw first; later changes arrive as events.
@@ -66,7 +68,13 @@ func (a *API) Start() Bootstrap {
 		Preferences: a.engine.preferences(),
 		Snapshot:    a.engine.current(),
 		Update:      a.updates.Status(),
+		Hotkey:      a.engine.hotkeyStatus(),
 	}
+}
+
+// SetHotkey enables or disables the global copy-next hotkey.
+func (a *API) SetHotkey(enabled bool) (HotkeyStatus, error) {
+	return a.engine.setHotkey(enabled)
 }
 
 func (a *API) cliStatus() clisetup.Status {
