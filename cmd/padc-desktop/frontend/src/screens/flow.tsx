@@ -1,4 +1,18 @@
-import { Check, ClipboardPaste, Copy, Ellipsis, FolderOpen, GraduationCap, Pencil, RefreshCw, Sparkles } from "lucide-react"
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  ClipboardCheck,
+  ClipboardPaste,
+  Copy,
+  Ellipsis,
+  FolderOpen,
+  GraduationCap,
+  Pencil,
+  RefreshCw,
+  Sparkles,
+} from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
@@ -18,9 +32,19 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { api, errorText, type Flow, type Step } from "@/lib/api"
+import { api, errorText, type Field, type Flow, type ParamIssue, type Step } from "@/lib/api"
 import { fieldLabel, fieldValue, problemsText, useT, type T } from "@/lib/i18n"
-import { currentFlow, currentStep, nextStep, stepStatus, useData, useUI } from "@/lib/stores"
+import {
+  currentFlow,
+  currentStep,
+  fieldGroupMeta,
+  isSwitchingToOutputs,
+  nextStep,
+  stepStatus,
+  useData,
+  useUI,
+  type ClipboardItem,
+} from "@/lib/stores"
 import { cn } from "@/lib/utils"
 
 export function FlowScreen() {
@@ -49,12 +73,91 @@ export function FlowScreen() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <FlowToolbar flow={flow} />
+      <ClipboardBanner flow={flow} activeStep={step} />
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <StepList flow={flow} selected={step} />
         {step && <StepDetail key={step.key} flow={flow} step={step} />}
       </div>
     </div>
   )
+}
+
+function ClipboardBanner({ flow, activeStep }: { flow: Flow; activeStep?: Step }) {
+  const t = useT()
+  const item = useUI((s) => s.clipboard)
+  if (!item) return null
+
+  const otherStep = item.stepKey !== activeStep?.key || item.flow !== flow.name
+  const cue = clipboardCue(t, item)
+  const badge = clipboardBadge(t, item)
+  const badgeClass =
+    item.label === "Input"
+      ? "bg-input-surface text-input-accent border-input-border"
+      : item.label === "Output"
+        ? "bg-output-surface text-output-accent border-output-border"
+        : item.code
+          ? "bg-primary text-primary-foreground border-transparent"
+          : "bg-muted text-foreground border-border"
+
+  const jumpBack = () => {
+    const flows = useData.getState().snapshot.flows
+    const targetFlow = flows.find((f) => f.name === item.flow)
+    const targetStep = targetFlow?.steps.find((s) => s.key === item.stepKey)
+    if (targetFlow && targetStep) {
+      if (targetFlow.name !== flow.name) useUI.getState().openFlow(targetFlow.name)
+      useUI.setState({ stepKey: targetStep.key, field: item.fieldIndex })
+    }
+  }
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={cn(
+        "flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-b px-3 py-1.5 text-xs",
+        otherStep ? "bg-pending/10 border-pending/30" : "bg-muted/60",
+      )}
+    >
+      <span className="text-muted-foreground flex items-center gap-1.5 font-medium">
+        <ClipboardCheck className="size-3.5 shrink-0" />
+        <span className="max-sm:sr-only">{t("clipboard.now")}</span>
+      </span>
+      <span className={cn("inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-semibold tracking-wide uppercase", badgeClass)}>
+        {item.label === "Input" && <ArrowRight className="size-3" />}
+        {item.label === "Output" && <ArrowLeft className="size-3" />}
+        {badge}
+      </span>
+      <span className="selectable font-mono text-xs font-semibold break-all">{item.code ? item.stepName : item.value}</span>
+      <span className="text-muted-foreground">{cue}</span>
+      {otherStep && (
+        <span className="ml-auto flex items-center gap-2">
+          <span className="text-pending inline-flex items-center gap-1 font-medium">
+            <AlertTriangle className="size-3.5" />
+            {t("clipboard.otherStep")}
+          </span>
+          <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={jumpBack}>
+            {t("clipboard.goToStep", { name: item.stepName })}
+          </Button>
+        </span>
+      )}
+    </div>
+  )
+}
+
+function clipboardBadge(t: T, item: ClipboardItem): string {
+  if (item.code) return fieldLabel(t, "Code")
+  const base = fieldLabel(t, item.label)
+  if ((item.label === "Input" || item.label === "Output") && item.groupTotal && item.groupTotal > 0) {
+    return `${base} ${item.groupPos}/${item.groupTotal}`
+  }
+  return base
+}
+
+function clipboardCue(t: T, item: ClipboardItem): string {
+  if (item.code) return t("clipboard.pasteCode", { name: item.stepName })
+  if (item.label === "Input") return t("clipboard.pasteInInputs")
+  if (item.label === "Output") return t("clipboard.pasteInOutputs")
+  return t("clipboard.pasteField", { field: fieldLabel(t, item.label) })
 }
 
 function StepList({ flow, selected }: { flow: Flow; selected?: Step }) {
@@ -102,6 +205,7 @@ function StepList({ flow, selected }: { flow: Flow; selected?: Step }) {
 function StepRow({ step, selected }: { step: Step; selected: boolean }) {
   const t = useT()
   const status = stepStatus(step)
+  const hasAlert = Boolean(step.mistake) || (step.paramIssues?.length ?? 0) > 0
   const ref = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (selected) ref.current?.scrollIntoView({ block: "nearest" })
@@ -119,6 +223,12 @@ function StepRow({ step, selected }: { step: Step; selected: boolean }) {
       <span className="sr-only">{t(`status.${status}`)}</span>
       <span className={cn("min-w-0 flex-1 truncate", status === "applied" && "text-muted-foreground")}>{step.name}</span>
       {step.scope === "local" && <span className="text-muted-foreground text-xs">{t("scope.local")}</span>}
+      {hasAlert && (
+        <AlertTriangle
+          className={cn("size-3.5 shrink-0", step.mistake ? "text-destructive" : "text-output-accent")}
+          aria-label={step.mistake ? t(`mistake.${step.mistake.kind === "wrong_unit" ? "wrongUnit" : "appended"}.title`) : t("params.title")}
+        />
+      )}
       {step.errors > 0 && <span className="bg-destructive size-1.5 rounded-full" title={problemsText(t, step.errors, 0)} />}
     </button>
   )
@@ -135,9 +245,11 @@ function guide(t: T, s: Step): string[] {
     const create = t(s.scope === "local" ? "guide.create.local" : "guide.create.global")
     return [create, t(s.hasCode ? "guide.paste.new" : "guide.noCode")]
   }
-  // Its parameters or scope changed too: those come before the code.
-  if (s.fields[s.start]?.code !== true && s.scope) {
+  if (s.scopeChanged && s.scope) {
     return [t("guide.scope", { scope: t(`scope.${s.scope}`) }), t("guide.paste", { name: s.name })]
+  }
+  if ((s.paramIssues?.length ?? 0) > 0) {
+    return [t(s.codeChanged ? "guide.params.andCode" : "guide.params.only")]
   }
   return [t("guide.paste", { name: s.name })]
 }
@@ -153,26 +265,39 @@ function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
   const index = stepKey === step.key && step.fields[chosen] ? chosen : step.start
   const field = step.fields[index]
   const instructions = guide(t, step)
+  const upcoming = nextStep(flow, step.key)
 
   const copy = async (i: number, bootstrap = false) => {
     if (copyingRef.current) return
     copyingRef.current = true
     try {
+      const f = step.fields[i]
       const res = await api.copyField(step.key, i, bootstrap)
       if (res.stubbed > 0) toast.warning(t("step.stubbed", { n: res.stubbed }))
       else if (res.issues) toast.warning(t("step.issues", { issues: res.issues }))
       const ui = useUI.getState()
       ui.markFieldCopied(step.key, i)
+      const meta = fieldGroupMeta(step, i)
+      ui.setClipboard({
+        flow: flow.name,
+        stepKey: step.key,
+        stepName: step.name,
+        stepKind: step.kind,
+        fieldIndex: i,
+        label: f.label,
+        value: f.value,
+        code: f.code,
+        groupPos: meta.pos > 0 ? meta.pos : undefined,
+        groupTotal: meta.total > 0 ? meta.total : undefined,
+      })
       setFlash((prev) => ({ index: i, seq: (prev?.seq ?? 0) + 1 }))
       if (res.next >= 0) {
         useUI.setState({ stepKey: step.key, field: res.next })
         return
       }
-      // The snapshot that marks this step as copied arrives on its own; look past it meanwhile.
-      const next = nextStep(flow, step.key)
-      if (next) ui.selectStep(next)
-      else {
-        useUI.setState({ stepKey: step.key, field: step.start })
+      // Stay on the current step so the title on screen always matches what's in the clipboard.
+      useUI.setState({ stepKey: step.key, field: i })
+      if (!nextStep(flow, step.key)) {
         toast.success(t("step.allCopied"))
       }
     } catch (err) {
@@ -216,6 +341,9 @@ function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
           <p>{instructions[0]}</p>
         )}
 
+        {step.mistake && <MistakeCallout step={step} />}
+        {(step.paramIssues?.length ?? 0) > 0 && <ParamIssuesCallout issues={step.paramIssues!} />}
+
         <div className="flex flex-wrap items-center gap-2">
           {status === "conflict" ? (
             <>
@@ -229,11 +357,22 @@ function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
                 </Button>
               )}
             </>
+          ) : status === "copied" ? (
+            <>
+              {upcoming && (
+                <Button size="lg" onClick={() => useUI.getState().selectStep(upcoming)}>
+                  {t("step.nextStep", { name: upcoming.name })}
+                </Button>
+              )}
+              {step.hasCode && (
+                <Button variant="outline" onClick={() => void copy(step.fields.length - 1)}>
+                  <Copy />
+                  {t("step.copyAgain")}
+                </Button>
+              )}
+            </>
           ) : status === "pending" && field ? (
-            <Button size="lg" onClick={() => void copy(index)}>
-              <Copy />
-              {t("step.copyNext", { field: fieldLabel(t, field.label).toLowerCase() })}
-            </Button>
+            <PrimaryCopyButton step={step} index={index} field={field} onCopy={() => void copy(index)} />
           ) : (
             step.hasCode && (
               <Button variant="outline" onClick={() => void copy(step.fields.length - 1)}>
@@ -276,15 +415,140 @@ function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
   )
 }
 
+function PrimaryCopyButton({
+  step,
+  index,
+  field,
+  onCopy,
+}: {
+  step: Step
+  index: number
+  field: Field
+  onCopy: () => void
+}) {
+  const t = useT()
+  if (field.code) {
+    return (
+      <Button size="lg" onClick={onCopy}>
+        <Copy />
+        {t("step.copyCode", { name: step.name })}
+      </Button>
+    )
+  }
+
+  const meta = fieldGroupMeta(step, index)
+  if (field.label === "Input") {
+    return (
+      <Button
+        size="lg"
+        className="border-input-border bg-input-surface text-input-accent hover:bg-input-surface/80 border font-semibold"
+        variant="outline"
+        onClick={onCopy}
+      >
+        <ArrowRight />
+        {t("step.copyParam", { dir: fieldLabel(t, "Input"), pos: meta.pos, total: meta.total, value: field.value })}
+      </Button>
+    )
+  }
+  if (field.label === "Output") {
+    const switching = isSwitchingToOutputs(step, index)
+    return (
+      <Button
+        size="lg"
+        className="border-output-border bg-output-surface text-output-accent hover:bg-output-surface/80 border font-semibold"
+        variant="outline"
+        onClick={onCopy}
+      >
+        <ArrowLeft />
+        {switching
+          ? t("step.switchToOutputs", { pos: meta.pos, total: meta.total, value: field.value })
+          : t("step.copyParam", { dir: fieldLabel(t, "Output"), pos: meta.pos, total: meta.total, value: field.value })}
+      </Button>
+    )
+  }
+
+  return (
+    <Button size="lg" onClick={onCopy}>
+      <Copy />
+      {t("step.copyValue", { field: fieldLabel(t, field.label), value: field.value })}
+    </Button>
+  )
+}
+
+function MistakeCallout({ step }: { step: Step }) {
+  const t = useT()
+  const mistake = step.mistake
+  if (!mistake) return null
+  const isWrong = mistake.kind === "wrong_unit"
+  return (
+    <div role="alert" className="border-destructive/40 bg-destructive/10 text-destructive grid gap-1 rounded-md border px-3.5 py-2.5 text-sm">
+      <p className="flex items-center gap-2 font-semibold">
+        <AlertTriangle className="size-4 shrink-0" />
+        {t(isWrong ? "mistake.wrongUnit.title" : "mistake.appended.title")}
+      </p>
+      <p className="text-foreground/90 text-xs">
+        {isWrong
+          ? t("mistake.wrongUnit.body", { name: step.name, source: mistake.source_unit ?? "" })
+          : t("mistake.appended.body", { name: step.name })}
+      </p>
+    </div>
+  )
+}
+
+function ParamIssuesCallout({ issues }: { issues: ParamIssue[] }) {
+  const t = useT()
+  const dirText = (dir: "input" | "output") => t(dir === "output" ? "params.dir.output" : "params.dir.input")
+  const hasSwap = issues.some((i) => i.kind === "swapped")
+  return (
+    <div
+      role="alert"
+      className={cn(
+        "grid gap-1.5 rounded-md border px-3.5 py-2.5 text-xs",
+        hasSwap ? "border-output-border bg-output-surface" : "border-pending/40 bg-pending/10",
+      )}
+    >
+      <p className="text-output-accent flex items-center gap-2 text-sm font-semibold">
+        <AlertTriangle className="size-4 shrink-0" />
+        {t("params.title")}
+      </p>
+      <ul className="grid gap-1 pl-6">
+        {issues.map((iss, i) => {
+          const dir = dirText(iss.direction)
+          const padDir = dirText(iss.pad_dir ?? iss.direction)
+          let text = ""
+          switch (iss.kind) {
+            case "swapped":
+              text =
+                iss.pad_name && iss.pad_name.toLowerCase() !== iss.name.toLowerCase()
+                  ? t("params.swappedRenamed", { name: iss.name, padName: iss.pad_name, padDir, dir })
+                  : t("params.swapped", { name: iss.name, padDir, dir })
+              break
+            case "typo":
+              text = t("params.typo", { name: iss.name, padName: iss.pad_name ?? "", dir })
+              break
+            case "missing":
+              text = t("params.missing", { name: iss.name, dir })
+              break
+            case "extra":
+              text = t("params.extra", { name: iss.name, dir: padDir })
+              break
+          }
+          return (
+            <li key={`${iss.kind}-${iss.name}-${i}`} className="list-disc break-words">
+              {text}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
 function fieldRowTint(label: string): string {
   switch (label) {
     case "Name":
     case "External Name":
       return "bg-field-name"
-    case "Input":
-      return "bg-field-input"
-    case "Output":
-      return "bg-field-output"
     default:
       return ""
   }
@@ -304,55 +568,156 @@ function Fields({
   onCopy: (i: number) => void
 }) {
   const t = useT()
-  const rows = step.fields.map((f, i) => ({ f, i })).filter(({ f }) => !f.code)
-  if (rows.length === 0) return null
-  return (
-    <dl className="divide-y overflow-hidden rounded-md border">
-      {rows.map(({ f, i }) => {
-        const tint = fieldRowTint(f.label)
-        const done = copied?.includes(i) ?? false
-        const flashing = flash?.index === i
-        const label = fieldLabel(t, f.label)
-        return (
-          <div
-            key={i}
-            className={cn(
-              "relative grid grid-cols-[8rem_1fr_auto] items-center gap-3 py-1.5 pr-1.5 pl-3",
-              tint,
-              i === active && ["shadow-[inset_2px_0_0_var(--ring)]", !tint && "bg-accent/60"],
-            )}
+  const nonCode = step.fields.map((f, i) => ({ f, i })).filter(({ f }) => !f.code)
+  if (nonCode.length === 0) return null
+
+  const general = nonCode.filter(({ f }) => f.label !== "Input" && f.label !== "Output")
+  const inputs = nonCode.filter(({ f }) => f.label === "Input")
+  const outputs = nonCode.filter(({ f }) => f.label === "Output")
+  const extraInputs = (step.paramIssues ?? []).filter((iss) => iss.kind === "extra" && (iss.pad_dir ?? iss.direction) === "input")
+  const extraOutputs = (step.paramIssues ?? []).filter((iss) => iss.kind === "extra" && (iss.pad_dir ?? iss.direction) === "output")
+
+  const renderFieldRow = (f: Field, i: number, opts?: { idx?: number; total?: number; param?: boolean }) => {
+    const tint = opts?.param ? "" : fieldRowTint(f.label)
+    const done = (copied?.includes(i) ?? false) || f.status === "synced"
+    const flashing = flash?.index === i
+    const label = fieldLabel(t, f.label)
+    return (
+      <div
+        key={i}
+        className={cn(
+          "relative grid items-center gap-3 py-1.5 pr-1.5 pl-3",
+          opts?.param ? "grid-cols-[2.5rem_1fr_auto_auto]" : "grid-cols-[8rem_1fr_auto]",
+          tint,
+          i === active && ["shadow-[inset_3px_0_0_var(--ring)]", !tint && "bg-accent/60"],
+        )}
+      >
+        {flashing && <span key={flash.seq} aria-hidden="true" className="field-copy-flash pointer-events-none absolute inset-0" />}
+        {opts?.param ? (
+          <span className="text-muted-foreground font-mono text-xs tabular-nums">
+            {opts.idx}/{opts.total}
+          </span>
+        ) : (
+          <dt className="text-muted-foreground truncate text-xs">{label}</dt>
+        )}
+        <dd
+          className={cn(
+            "selectable min-w-0 break-words transition-colors duration-150",
+            opts?.param && "font-mono font-semibold",
+            f.status === "synced" && "text-muted-foreground font-normal",
+            !opts?.param && done && "text-muted-foreground",
+          )}
+        >
+          {fieldValue(t, f.label, f.value)}
+        </dd>
+        {opts?.param && <ParamBadge field={f} />}
+        {f.ref ? (
+          <span className="h-8" />
+        ) : (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="group transition-transform duration-100 active:scale-95"
+            title={done ? t("common.copied") : t("common.copy")}
+            aria-label={`${t(done ? "common.copied" : "common.copy")} ${label}`}
+            onClick={() => onCopy(i)}
           >
-            {flashing && <span key={flash.seq} aria-hidden="true" className="field-copy-flash pointer-events-none absolute inset-0" />}
-            <dt className="text-muted-foreground truncate text-xs">{label}</dt>
-            <dd className={cn("selectable min-w-0 break-words transition-colors duration-150", done && "text-muted-foreground")}>
-              {fieldValue(t, f.label, f.value)}
-            </dd>
-            {f.ref ? (
-              <span className="h-8" />
+            {done ? (
+              <>
+                <Check className="text-applied field-check-pop group-hover:hidden" />
+                <Copy className="hidden group-hover:block" />
+              </>
             ) : (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="group transition-transform duration-100 active:scale-95"
-                title={done ? t("common.copied") : t("common.copy")}
-                aria-label={`${t(done ? "common.copied" : "common.copy")} ${label}`}
-                onClick={() => onCopy(i)}
-              >
-                {done ? (
-                  <>
-                    <Check className="text-applied field-check-pop group-hover:hidden" />
-                    <Copy className="hidden group-hover:block" />
-                  </>
-                ) : (
-                  <Copy />
-                )}
-              </Button>
+              <Copy />
             )}
+          </Button>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="grid gap-3">
+      {general.length > 0 && <dl className="divide-y overflow-hidden rounded-md border">{general.map(({ f, i }) => renderFieldRow(f, i))}</dl>}
+
+      {(inputs.length > 0 || extraInputs.length > 0) && (
+        <section className="border-input-border overflow-hidden rounded-md border" aria-label={t("fields.inputs", { n: inputs.length })}>
+          <header className="bg-input-surface border-input-border flex items-center justify-between gap-2 border-b px-3 py-1.5">
+            <h2 className="text-input-accent flex items-center gap-1.5 text-xs font-semibold tracking-wide uppercase">
+              <ArrowRight className="size-3.5" />
+              {t("fields.inputs", { n: inputs.length })}
+            </h2>
+            <span className="text-muted-foreground text-xs">{t("fields.inputsHint")}</span>
+          </header>
+          <div className="divide-y">
+            {inputs.map(({ f, i }, idx) => renderFieldRow(f, i, { param: true, idx: idx + 1, total: inputs.length }))}
+            {extraInputs.map((iss, idx) => (
+              <div key={`extra-in-${idx}`} className="bg-destructive/5 flex items-center justify-between gap-3 px-3 py-1.5 text-xs">
+                <span className="selectable text-destructive font-mono font-semibold break-all">{iss.name}</span>
+                <span className="text-destructive shrink-0 font-medium">{t("fields.removeExtra")}</span>
+              </div>
+            ))}
           </div>
-        )
-      })}
-    </dl>
+        </section>
+      )}
+
+      {(outputs.length > 0 || extraOutputs.length > 0) && (
+        <section className="border-output-border overflow-hidden rounded-md border" aria-label={t("fields.outputs", { n: outputs.length })}>
+          <header className="bg-output-surface border-output-border flex items-center justify-between gap-2 border-b px-3 py-1.5">
+            <h2 className="text-output-accent flex items-center gap-1.5 text-xs font-semibold tracking-wide uppercase">
+              <ArrowLeft className="size-3.5" />
+              {t("fields.outputs", { n: outputs.length })}
+            </h2>
+            <span className="text-muted-foreground text-xs">{t("fields.outputsHint")}</span>
+          </header>
+          <div className="divide-y">
+            {outputs.map(({ f, i }, idx) => renderFieldRow(f, i, { param: true, idx: idx + 1, total: outputs.length }))}
+            {extraOutputs.map((iss, idx) => (
+              <div key={`extra-out-${idx}`} className="bg-destructive/5 flex items-center justify-between gap-3 px-3 py-1.5 text-xs">
+                <span className="selectable text-destructive font-mono font-semibold break-all">{iss.name}</span>
+                <span className="text-destructive shrink-0 font-medium">{t("fields.removeExtra")}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
   )
+}
+
+function ParamBadge({ field }: { field: Field }) {
+  const t = useT()
+  switch (field.status) {
+    case "synced":
+      return (
+        <span className="bg-applied/10 text-applied inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap">
+          <Check className="size-3" />
+          {t("fields.inPad")}
+        </span>
+      )
+    case "missing":
+      return (
+        <span className="bg-pending/15 text-pending inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap">
+          {t("fields.missing")}
+        </span>
+      )
+    case "swapped":
+      return (
+        <span className="bg-destructive/15 text-destructive inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap">
+          <AlertTriangle className="size-3" />
+          {t(field.padDir === "output" ? "fields.swappedToOutput" : "fields.swappedToInput")}
+        </span>
+      )
+    case "typo":
+      return (
+        <span className="bg-output-surface text-output-accent inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap">
+          <AlertTriangle className="size-3" />
+          {t("fields.typo", { name: field.padName ?? "" })}
+        </span>
+      )
+    default:
+      return <span />
+  }
 }
 
 function Preview({ step }: { step: Step }) {

@@ -33,6 +33,14 @@
   --field-name: oklch(0.21 0.006 286 / 0.035);
   --field-input: oklch(0.55 0.12 235 / 0.065);
   --field-output: oklch(0.6 0.12 65 / 0.065);
+
+  /* Stronger semantic accents for Inputs (blue) vs Outputs (amber). */
+  --input-accent: oklch(0.48 0.16 245);
+  --input-surface: oklch(0.58 0.12 245 / 0.09);
+  --input-border: oklch(0.55 0.14 245 / 0.35);
+  --output-accent: oklch(0.5 0.15 58);
+  --output-surface: oklch(0.66 0.14 62 / 0.11);
+  --output-border: oklch(0.62 0.15 60 / 0.38);
 }
 
 .dark {
@@ -64,6 +72,13 @@
   --field-name: oklch(0.96 0.002 286 / 0.045);
   --field-input: oklch(0.72 0.11 235 / 0.085);
   --field-output: oklch(0.76 0.11 65 / 0.08);
+
+  --input-accent: oklch(0.74 0.13 242);
+  --input-surface: oklch(0.68 0.12 242 / 0.13);
+  --input-border: oklch(0.7 0.13 242 / 0.38);
+  --output-accent: oklch(0.8 0.14 68);
+  --output-surface: oklch(0.74 0.13 65 / 0.13);
+  --output-border: oklch(0.76 0.14 65 / 0.38);
 }
 
 @theme inline {
@@ -90,6 +105,12 @@
   --color-field-name: var(--field-name);
   --color-field-input: var(--field-input);
   --color-field-output: var(--field-output);
+  --color-input-accent: var(--input-accent);
+  --color-input-surface: var(--input-surface);
+  --color-input-border: var(--input-border);
+  --color-output-accent: var(--output-accent);
+  --color-output-surface: var(--output-surface);
+  --color-output-border: var(--output-border);
   --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Code", ui-monospace, monospace;
 }

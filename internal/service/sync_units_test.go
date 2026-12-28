@@ -111,3 +111,59 @@ func TestExportForceUnitsReplacesOnlyThatUnit(t *testing.T) {
 		t.Errorf("Main was overwritten: %q", got)
 	}
 }
+
+func (f *syncFixture) unitStatus(unit string) UnitStatus {
+	f.t.Helper()
+	rep, err := f.svc.Status(StatusRequest{})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, u := range rep.Flows[0].Units {
+		if u.Name == unit {
+			return u
+		}
+	}
+	f.t.Fatalf("unit %q not found", unit)
+	return UnitStatus{}
+}
+
+func TestDetectPasteMistakes(t *testing.T) {
+	base := "CALL SF_A\nCALL SF_B\nFUNCTION SF_A GLOBAL\n    SET A TO 1\nEND FUNCTION\nFUNCTION SF_B GLOBAL\n    SET B TO 2\nEND FUNCTION\n"
+
+	t.Run("wrong subflow pasted into SF_B", func(t *testing.T) {
+		f := newSyncFixture(t, base)
+		f.savePAD("CALL SF_A\nCALL SF_B\nFUNCTION SF_A GLOBAL\n    SET A TO 1\nEND FUNCTION\nFUNCTION SF_B GLOBAL\n    SET A TO 1\nEND FUNCTION\n")
+		us := f.unitStatus("SF_B")
+		if us.Mistake == nil || us.Mistake.Kind != "wrong_unit" || us.Mistake.SourceUnit != "SF_A" {
+			t.Fatalf("SF_B mistake = %+v, want wrong_unit from SF_A", us.Mistake)
+		}
+	})
+
+	t.Run("same unit pasted twice in PAD", func(t *testing.T) {
+		f := newSyncFixture(t, base)
+		f.savePAD("CALL SF_A\nCALL SF_B\nFUNCTION SF_A GLOBAL\n    SET A TO 1\n    SET A TO 1\nEND FUNCTION\nFUNCTION SF_B GLOBAL\n    SET B TO 2\nEND FUNCTION\n")
+		us := f.unitStatus("SF_A")
+		if us.Mistake == nil || us.Mistake.Kind != "appended" {
+			t.Fatalf("SF_A mistake = %+v, want appended", us.Mistake)
+		}
+	})
+
+	t.Run("forgot Ctrl+A when pasting local edit", func(t *testing.T) {
+		f := newSyncFixture(t, base)
+		f.edit("subflows/SF_A.robin", "SET A TO 2\n")
+		f.savePAD("CALL SF_A\nCALL SF_B\nFUNCTION SF_A GLOBAL\n    SET A TO 1\n    SET A TO 2\nEND FUNCTION\nFUNCTION SF_B GLOBAL\n    SET B TO 2\nEND FUNCTION\n")
+		us := f.unitStatus("SF_A")
+		if us.Mistake == nil || us.Mistake.Kind != "appended" {
+			t.Fatalf("SF_A mistake = %+v, want appended", us.Mistake)
+		}
+	})
+
+	t.Run("no false positive on intentional outdated PAD edit", func(t *testing.T) {
+		f := newSyncFixture(t, base)
+		f.savePAD("CALL SF_A\nCALL SF_B\nFUNCTION SF_A GLOBAL\n    SET A TO 1\n    SET Extra TO 9\nEND FUNCTION\nFUNCTION SF_B GLOBAL\n    SET B TO 2\nEND FUNCTION\n")
+		us := f.unitStatus("SF_A")
+		if us.State != StateOutdated || us.Mistake != nil {
+			t.Fatalf("SF_A = %+v, want OUTDATED with no mistake", us)
+		}
+	})
+}

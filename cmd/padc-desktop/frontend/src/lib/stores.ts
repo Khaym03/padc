@@ -44,6 +44,19 @@ export const useData = create<DataStore>()((set) => ({
 
 export const useUpdate = create<UpdateStatus>()(() => ({ state: "idle", percent: 0 }))
 
+export interface ClipboardItem {
+  flow: string
+  stepKey: string
+  stepName: string
+  stepKind: Step["kind"]
+  fieldIndex: number
+  label: string
+  value: string
+  code: boolean
+  groupPos?: number
+  groupTotal?: number
+}
+
 /** What the user is looking at. */
 interface UIStore {
   screen: Screen
@@ -53,6 +66,7 @@ interface UIStore {
   onlyPending: boolean
   adding: boolean
   copiedFields: Record<string, number[]>
+  clipboard: ClipboardItem | null
   go: (screen: Screen) => void
   openFlow: (name: string) => void
   selectStep: (step: Pick<Step, "key" | "start">) => void
@@ -60,6 +74,7 @@ interface UIStore {
   setOnlyPending: (v: boolean) => void
   setAdding: (v: boolean) => void
   markFieldCopied: (stepKey: string, field: number) => void
+  setClipboard: (item: ClipboardItem | null) => void
 }
 
 export const useUI = create<UIStore>()((set) => ({
@@ -70,6 +85,7 @@ export const useUI = create<UIStore>()((set) => ({
   onlyPending: false,
   adding: false,
   copiedFields: {},
+  clipboard: null,
   go: (screen) => set({ screen }),
   openFlow: (flow) => set({ flow, stepKey: "", field: 0, screen: "flow", adding: false }),
   selectStep: (s) => set({ stepKey: s.key, field: s.start }),
@@ -82,7 +98,40 @@ export const useUI = create<UIStore>()((set) => ({
       if (existing.includes(field)) return cur
       return { copiedFields: { ...cur.copiedFields, [stepKey]: [...existing, field] } }
     }),
+  setClipboard: (clipboard) => set({ clipboard }),
 }))
+
+export function fieldGroupMeta(
+  step: Pick<Step, "fields">,
+  fieldIndex: number,
+): { group: "input" | "output" | "code" | "other"; pos: number; total: number } {
+  const f = step.fields[fieldIndex]
+  if (!f) return { group: "other", pos: 0, total: 0 }
+  if (f.code) return { group: "code", pos: 1, total: 1 }
+  if (f.label === "Input" || f.label === "Output") {
+    const group = f.label === "Input" ? "input" : "output"
+    let pos = 0
+    let total = 0
+    for (let i = 0; i < step.fields.length; i++) {
+      if (step.fields[i].label === f.label) {
+        total++
+        if (i === fieldIndex) pos = total
+      }
+    }
+    return { group, pos, total }
+  }
+  return { group: "other", pos: 0, total: 0 }
+}
+
+/** True when fieldIndex is the first non-synced Output and the step also has at least one Input. */
+export function isSwitchingToOutputs(step: Pick<Step, "fields">, fieldIndex: number): boolean {
+  const f = step.fields[fieldIndex]
+  if (!f || f.label !== "Output" || f.status === "synced") return false
+  const hasInput = step.fields.some((x) => x.label === "Input")
+  if (!hasInput) return false
+  const firstPendingOutput = step.fields.findIndex((x) => x.label === "Output" && x.status !== "synced")
+  return firstPendingOutput === fieldIndex
+}
 
 export type StepStatus = "pending" | "copied" | "applied" | "newer" | "conflict"
 

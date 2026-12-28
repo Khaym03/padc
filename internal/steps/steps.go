@@ -35,12 +35,26 @@ func (k Kind) Label() string {
 	}
 }
 
+// FieldStatus reports how one copyable field compares against what PAD currently has.
+type FieldStatus string
+
+const (
+	FieldPending FieldStatus = ""
+	FieldSynced  FieldStatus = "synced"
+	FieldMissing FieldStatus = "missing"
+	FieldSwapped FieldStatus = "swapped"
+	FieldTypo    FieldStatus = "typo"
+)
+
 // Field is one copyable value of a step.
 type Field struct {
-	Label string
-	Value string
-	Code  bool // Copies the packed Robin unit instead of Value.
-	Ref   bool // Reference only: can be selected and copied, but is skipped when advancing.
+	Label   string
+	Value   string
+	Code    bool // Copies the packed Robin unit instead of Value.
+	Ref     bool // Reference only: can be selected and copied, but is skipped when advancing.
+	Status  FieldStatus
+	PADName string
+	PADDir  string
 }
 
 // Unit joins one exported Robin unit with its sync state and check results.
@@ -52,6 +66,7 @@ type Unit struct {
 	RelPath      string
 	State        service.UnitState
 	Hint         string
+	Mistake      *service.PasteMistake
 	ErrorCount   int
 	WarningCount int
 	Diagnostics  []robin.Diagnostic
@@ -73,19 +88,24 @@ type Flow struct {
 
 // Step is one thing to apply in PAD Designer: a Main variable, a subflow, or Main itself.
 type Step struct {
-	Kind        Kind
-	FlowName    string
-	Name        string
-	Direction   string // "Input" or "Output" for variables.
-	State       service.UnitState
-	Description string
-	Default     string
-	Scope       string // config.ScopeGlobal or config.ScopeLocal for subflows.
-	Fields      []Field
-	Start       int // First field worth copying for this state.
-	Unit        Unit
-	HasCode     bool
-	Stamp       string // Changes whenever the content to copy changes.
+	Kind         Kind
+	FlowName     string
+	Name         string
+	Direction    string // "Input" or "Output" for variables.
+	State        service.UnitState
+	Description  string
+	Default      string
+	Scope        string // config.ScopeGlobal or config.ScopeLocal for subflows.
+	PADScope     string
+	ScopeChanged bool
+	CodeChanged  bool
+	ParamIssues  []service.ParamIssue
+	Mistake      *service.PasteMistake
+	Fields       []Field
+	Start        int // First field worth copying for this state.
+	Unit         Unit
+	HasCode      bool
+	Stamp        string // Changes whenever the content to copy changes.
 }
 
 // Key uniquely identifies a step across refreshes.
@@ -148,6 +168,7 @@ func Build(status *service.StatusReport, check *service.CheckReport, ioRep *serv
 				RelPath:  u.RelPath,
 				State:    u.State,
 				Hint:     u.Hint,
+				Mistake:  u.Mistake,
 			}
 			if cu, ok := checkByKey[folder+"/"+strings.ToLower(u.RelPath)]; ok {
 				unit.ErrorCount = cu.ErrorCount
@@ -296,8 +317,12 @@ func newSubflowStep(flowName string, sf service.IOSubflow) Step {
 		Name:        sf.Name,
 		State:       sf.State,
 		Scope:       sf.Scope,
+		PADScope:    sf.PADScope,
+		ParamIssues: sf.ParamIssues,
 		Description: sf.Description,
 	}
+	s.ScopeChanged = sf.PADScope != "" && s.Scope != "" && !strings.EqualFold(sf.PADScope, s.Scope)
+
 	s.addField("Name", sf.Name, false)
 	switch sf.Scope {
 	case config.ScopeGlobal:
@@ -316,7 +341,71 @@ func newSubflowStep(flowName string, sf service.IOSubflow) Step {
 	s.addField("Description", sf.Description, true)
 	s.addField("File", sf.File, true)
 	s.addField("Signature", sf.Signature, true)
+
+	if sf.PADScope != "" {
+		compareParams := s.Scope == config.ScopeLocal && sf.PADScope == config.ScopeLocal
+		for i := range s.Fields {
+			f := &s.Fields[i]
+			switch f.Label {
+			case "Name":
+				f.Status = FieldSynced
+			case "Scope":
+				if !s.ScopeChanged {
+					f.Status = FieldSynced
+				}
+			case "Input", "Output":
+				if !compareParams {
+					continue
+				}
+				dir := strings.ToLower(f.Label)
+				if iss, ok := findParamIssue(sf.ParamIssues, dir, f.Value); ok {
+					switch iss.Kind {
+					case "swapped":
+						f.Status = FieldSwapped
+						f.PADName = iss.PADName
+						f.PADDir = iss.PADDir
+					case "typo":
+						f.Status = FieldTypo
+						f.PADName = iss.PADName
+					case "missing":
+						f.Status = FieldMissing
+					}
+					continue
+				}
+				padList := sf.PADInputParams
+				if dir == "output" {
+					padList = sf.PADOutputParams
+				}
+				if containsFold(padList, f.Value) {
+					f.Status = FieldSynced
+				}
+			}
+		}
+	}
 	return s
+}
+
+func findParamIssue(issues []service.ParamIssue, dir, name string) (service.ParamIssue, bool) {
+	want := strings.ToLower(strings.TrimSpace(name))
+	for _, iss := range issues {
+		if iss.Kind == "extra" {
+			continue
+		}
+		if strings.EqualFold(iss.Direction, dir) && strings.ToLower(strings.TrimSpace(iss.Name)) == want {
+			return iss, true
+		}
+	}
+	return service.ParamIssue{}, false
+}
+
+func containsFold(list []string, target string) bool {
+	want := strings.ToLower(strings.TrimSpace(target))
+	for _, item := range list {
+		if strings.ToLower(strings.TrimSpace(item)) == want {
+			return true
+		}
+	}
+	return false
 }
 
 func unitStep(kind Kind, unit Unit, sf service.IOSubflow) Step {
@@ -325,21 +414,34 @@ func unitStep(kind Kind, unit Unit, sf service.IOSubflow) Step {
 	s.Unit = unit
 	s.HasCode = true
 	s.State = unit.State
+	s.Mistake = unit.Mistake
+	s.CodeChanged = unit.State != service.StateSynced
 	paramsChanged := sf.State == service.StateModified
 	if s.State == service.StateSynced && paramsChanged {
 		s.State = service.StateModified
 	}
 	if kind == KindMain {
 		s.Scope = ""
+		s.PADScope = ""
+		s.ScopeChanged = false
+		s.ParamIssues = nil
 		s.Fields = nil // Main always exists; only its code is pasted.
 	}
-	s.Fields = append(s.Fields, Field{Label: "Code", Code: true})
+	codeField := Field{Label: "Code", Code: true}
+	if kind == KindSubflow && sf.PADScope != "" && !s.CodeChanged {
+		codeField.Status = FieldSynced
+	}
+	s.Fields = append(s.Fields, codeField)
 
 	switch {
 	case s.State == service.StateNew:
 		s.Start = 0
 	case paramsChanged:
-		s.Start = s.NextField(0)
+		if next := s.NextField(0); next != 0 {
+			s.Start = next
+		} else {
+			s.Start = len(s.Fields) - 1
+		}
 	default:
 		s.Start = len(s.Fields) - 1
 	}
@@ -352,10 +454,10 @@ func (s *Step) addField(label, value string, ref bool) {
 	}
 }
 
-// NextField returns the next non-reference field after i, or i when there is none.
+// NextField returns the next non-reference, non-synced field after i, or i when there is none.
 func (s Step) NextField(i int) int {
 	for n := i + 1; n < len(s.Fields); n++ {
-		if !s.Fields[n].Ref {
+		if !s.Fields[n].Ref && s.Fields[n].Status != FieldSynced {
 			return n
 		}
 	}

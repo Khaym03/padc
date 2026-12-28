@@ -439,23 +439,36 @@ func flowView(f steps.Flow, inPAD bool, diags []robin.Diagnostic) Flow {
 	}
 	for _, s := range f.Steps {
 		sv := Step{
-			Key:         s.Key(),
-			Kind:        kindNames[s.Kind],
-			Name:        s.Name,
-			Direction:   strings.ToLower(s.Direction),
-			Scope:       s.Scope,
-			Description: s.Description,
-			State:       s.State,
-			Pending:     s.Pending(),
-			HasCode:     s.HasCode,
-			RelPath:     s.Unit.RelPath,
-			Errors:      s.Unit.ErrorCount,
-			Warnings:    s.Unit.WarningCount,
-			Start:       s.Start,
-			Fields:      make([]Field, 0, len(s.Fields)),
+			Key:          s.Key(),
+			Kind:         kindNames[s.Kind],
+			Name:         s.Name,
+			Direction:    strings.ToLower(s.Direction),
+			Scope:        s.Scope,
+			PADScope:     s.PADScope,
+			ScopeChanged: s.ScopeChanged,
+			CodeChanged:  s.CodeChanged,
+			ParamIssues:  s.ParamIssues,
+			Mistake:      s.Mistake,
+			Description:  s.Description,
+			State:        s.State,
+			Pending:      s.Pending(),
+			HasCode:      s.HasCode,
+			RelPath:      s.Unit.RelPath,
+			Errors:       s.Unit.ErrorCount,
+			Warnings:     s.Unit.WarningCount,
+			Start:        s.Start,
+			Fields:       make([]Field, 0, len(s.Fields)),
 		}
 		for _, fl := range s.Fields {
-			sv.Fields = append(sv.Fields, Field{Label: fl.Label, Value: fl.Value, Code: fl.Code, Ref: fl.Ref})
+			sv.Fields = append(sv.Fields, Field{
+				Label:   fl.Label,
+				Value:   fl.Value,
+				Code:    fl.Code,
+				Ref:     fl.Ref,
+				Status:  fl.Status,
+				PADName: fl.PADName,
+				PADDir:  fl.PADDir,
+			})
 		}
 		v.Steps = append(v.Steps, sv)
 	}

@@ -448,3 +448,46 @@ func TestPreviewAndApplyAIResponse(t *testing.T) {
 		t.Fatalf("expected refreshed snapshot to contain NewFromAI step")
 	}
 }
+
+func TestSnapshotPropagatesParamIssuesScopeChangedAndMistake(t *testing.T) {
+	f := newFixture(t)
+	localScript := "CALL SF_A\nCALL SF_B\nFUNCTION SF_A Src, OUTPUT Dest\n    SET A TO 1\nEND FUNCTION\nFUNCTION SF_B GLOBAL\n    SET B TO 2\nEND FUNCTION\n"
+	f.savePAD(ordersID, "Orders", localScript)
+	f.api.Refresh()
+	if _, err := f.api.AddFlow(ordersID, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Declare SF_A with Dest mistakenly put in Inputs in PAD (here PAD has Dest in Outputs, so swap in flow.io.json)
+	// and declare SF_B as local in flow.io.json while PAD has it global.
+	f.edit(service.FlowIOFileName, `{
+  "subflows": [
+    {"name": "SF_A", "scope": "local", "inputs": ["Src", "Dest"], "outputs": []},
+    {"name": "SF_B", "scope": "local"}
+  ]
+}`)
+	// Locally edit SF_B so auto-export preserves it (conflict) when PAD receives SF_A's code in SF_B.
+	f.edit("subflows/SF_B.robin", "SET B TO 99\n")
+	// Paste SF_A's code into SF_B in PAD.
+	f.savePAD(ordersID, "Orders", "CALL SF_A\nCALL SF_B\nFUNCTION SF_A Src, OUTPUT Dest\n    SET A TO 1\nEND FUNCTION\nFUNCTION SF_B GLOBAL\n    SET A TO 1\nEND FUNCTION\n")
+	f.api.Refresh()
+
+	sfA := f.step("SF_A")
+	if sfA.ScopeChanged {
+		t.Errorf("SF_A ScopeChanged = true, want false")
+	}
+	if sfA.CodeChanged {
+		t.Errorf("SF_A CodeChanged = true, want false")
+	}
+	if len(sfA.ParamIssues) != 1 || sfA.ParamIssues[0].Kind != "swapped" || sfA.ParamIssues[0].Name != "Dest" {
+		t.Fatalf("SF_A ParamIssues = %+v, want 1 swapped Dest", sfA.ParamIssues)
+	}
+
+	sfB := f.step("SF_B")
+	if !sfB.ScopeChanged || sfB.PADScope != config.ScopeGlobal {
+		t.Errorf("SF_B ScopeChanged=%v PADScope=%q, want true global", sfB.ScopeChanged, sfB.PADScope)
+	}
+	if sfB.Mistake == nil || sfB.Mistake.Kind != "wrong_unit" || sfB.Mistake.SourceUnit != "SF_A" {
+		t.Fatalf("SF_B Mistake = %+v, want wrong_unit from SF_A", sfB.Mistake)
+	}
+}
