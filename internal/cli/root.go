@@ -153,6 +153,7 @@ func NewRootCmd(opts *Options) *cobra.Command {
 		newAliasCmd(opts),
 		newRenameCmd(opts),
 		newCheckCmd(opts),
+		newTestCmd(opts),
 		newKBCmd(opts),
 		newContextCmd(opts),
 	)

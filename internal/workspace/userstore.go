@@ -36,3 +36,12 @@ func DefaultGlobalConnectionsPath() string {
 	}
 	return filepath.Join(dir, "connections.json")
 }
+
+// DefaultTestResultsDir returns <userConfigDir>\test-results.
+func DefaultTestResultsDir() string {
+	dir := DefaultUserConfigDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "test-results")
+}

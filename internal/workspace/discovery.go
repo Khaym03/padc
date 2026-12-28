@@ -25,6 +25,11 @@ type FlowSnapshot struct {
 	Manifest     *FlowManifest // Parsed from pData or standalone flow.manifest
 	ControlRepo  string        // Raw JSON of controlRepo.appmask if available
 	ImageRepo    string        // Raw JSON of imageRepo.imgrepo if available
+
+	Kind           string   // "flow" or "test_case"
+	TargetFlowID   string   // Primary target FlowId for test_case
+	TargetFlowName string   // Optional @@flowname extracted from test_case script
+	TargetSubflows []string // Unique sorted subflow names invoked via External.RunTestSubflow
 }
 
 // DefaultWorkspaceDir returns the default local PAD Console\Workspace path on Windows.
@@ -38,6 +43,20 @@ func DefaultWorkspaceDir() (string, error) {
 		localAppData = filepath.Join(home, "AppData", "Local")
 	}
 	return filepath.Join(localAppData, "Microsoft", "Power Automate Desktop", "Console", "Workspace"), nil
+}
+
+// DefaultScriptsDir returns the default local PAD Console\Scripts path on Windows
+// where PAD writes per-run folders (Console\Scripts\<FlowGUID>\Runs\<RunGUID>).
+func DefaultScriptsDir() (string, error) {
+	localAppData := os.Getenv("LOCALAPPDATA")
+	if localAppData == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("cannot determine LOCALAPPDATA or home directory: %w", err)
+		}
+		localAppData = filepath.Join(home, "AppData", "Local")
+	}
+	return filepath.Join(localAppData, "Microsoft", "Power Automate Desktop", "Console", "Scripts"), nil
 }
 
 // DefaultDebuggerTempDir returns the default PAD Designer temp directory (%TEMP%\PADDebuggerTemp)
@@ -106,6 +125,18 @@ func DiscoverMulti(roots []string, nameAliases map[string]string) ([]FlowSnapsho
 					}
 					if snap.PData == nil && prev.PData != nil {
 						snap.PData = prev.PData
+					}
+					if snap.Kind == KindFlow && prev.Kind == KindTestCase {
+						snap.Kind = prev.Kind
+						if snap.TargetFlowID == "" {
+							snap.TargetFlowID = prev.TargetFlowID
+						}
+						if snap.TargetFlowName == "" {
+							snap.TargetFlowName = prev.TargetFlowName
+						}
+						if len(snap.TargetSubflows) == 0 {
+							snap.TargetSubflows = prev.TargetSubflows
+						}
 					}
 					byID[key] = snap
 				} else {
@@ -349,6 +380,7 @@ func loadSnapshotDir(flowGUID, dir string, isDebuggerTemp bool) (FlowSnapshot, b
 		return FlowSnapshot{}, false
 	}
 
+	classifySnapshot(&snap)
 	return snap, true
 }
 
