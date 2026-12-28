@@ -3,7 +3,8 @@ import { Toaster } from "sonner"
 
 import { Nav } from "@/components/nav"
 import { TitleBar } from "@/components/title-bar"
-import { api, errorText, onSnapshot, onUpdate, type Theme } from "@/lib/api"
+import { api, errorText, onHotkey, onSnapshot, onUpdate, type Theme } from "@/lib/api"
+import { handleGlobalHotkey } from "@/lib/copy"
 import { useData, useUI, useUpdate } from "@/lib/stores"
 import { ActionsScreen } from "@/screens/actions"
 import { CheckScreen } from "@/screens/check"
@@ -18,6 +19,7 @@ function useBackend() {
     // Listen before asking, so nothing that happens in between is lost.
     const offSnapshot = onSnapshot(useData.getState().setSnapshot)
     const offUpdate = onUpdate((s) => useUpdate.setState(s, true))
+    const offHotkey = onHotkey(() => void handleGlobalHotkey())
     api
       .start()
       .then((b) => {
@@ -28,6 +30,7 @@ function useBackend() {
     return () => {
       offSnapshot()
       offUpdate()
+      offHotkey()
     }
   }, [])
   return failure
@@ -53,6 +56,7 @@ export function App() {
   const ready = useData((s) => s.ready)
   const { theme, onboarded, language } = useData((s) => s.preferences)
   const problem = useData((s) => s.snapshot.error)
+  const compact = useUI((s) => s.compact)
   const dark = useDarkMode(theme)
 
   useEffect(() => {
@@ -66,7 +70,7 @@ export function App() {
       {ready && !onboarded && <Wizard />}
       {ready && onboarded && (
         <div className="flex min-h-0 flex-1">
-          <Nav />
+          {!compact && <Nav />}
           <main className="flex min-w-0 flex-1 flex-col">
             {problem && (
               <p role="alert" className="selectable text-destructive max-h-24 overflow-y-auto border-b px-4 py-2 text-xs whitespace-pre-wrap">

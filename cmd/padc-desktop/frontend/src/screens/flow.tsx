@@ -3,12 +3,17 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   ClipboardPaste,
+  Code2,
   Copy,
   Ellipsis,
   FolderOpen,
   GraduationCap,
+  Keyboard,
   Pencil,
   RefreshCw,
   Sparkles,
@@ -33,6 +38,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { api, errorText, type Field, type Flow, type ParamIssue, type Step } from "@/lib/api"
+import { copyStepField } from "@/lib/copy"
 import { fieldLabel, fieldValue, problemsText, useT, type T } from "@/lib/i18n"
 import {
   currentFlow,
@@ -50,7 +56,7 @@ import { cn } from "@/lib/utils"
 export function FlowScreen() {
   const t = useT()
   const flows = useData((s) => s.snapshot.flows)
-  const { flow: name, stepKey, adding } = useUI()
+  const { flow: name, stepKey, adding, compact } = useUI()
   const flow = currentFlow(flows, name)
   const step = currentStep(flow, stepKey)
 
@@ -72,12 +78,82 @@ export function FlowScreen() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <FlowToolbar flow={flow} />
+      {compact ? <CompactStepBar flow={flow} selected={step} /> : <FlowToolbar flow={flow} />}
       <ClipboardBanner flow={flow} activeStep={step} />
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <StepList flow={flow} selected={step} />
-        {step && <StepDetail key={step.key} flow={flow} step={step} />}
+        {!compact && <StepList flow={flow} selected={step} />}
+        {step && <StepDetail key={step.key} flow={flow} step={step} compact={compact} />}
       </div>
+    </div>
+  )
+}
+
+function CompactStepBar({ flow, selected }: { flow: Flow; selected?: Step }) {
+  const t = useT()
+  const hotkey = useData((s) => s.hotkey)
+  const left = flow.steps.filter((s) => s.pending && !s.copied).length
+  const idx = selected ? flow.steps.findIndex((s) => s.key === selected.key) : -1
+  const prev = idx > 0 ? flow.steps[idx - 1] : undefined
+  const next = idx >= 0 && idx < flow.steps.length - 1 ? flow.steps[idx + 1] : undefined
+
+  return (
+    <div className="bg-chrome/50 flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
+      <Button
+        variant="ghost"
+        size="icon"
+        className="size-7 shrink-0"
+        disabled={!prev}
+        aria-label={t("compact.prev")}
+        title={t("compact.prev")}
+        onClick={() => prev && useUI.getState().selectStep(prev)}
+      >
+        <ChevronLeft className="size-4" />
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" size="sm" className="h-7 min-w-0 flex-1 justify-between gap-1.5 px-2 text-xs" aria-label={t("compact.pickStep")}>
+            <span className="flex min-w-0 items-center gap-1.5">
+              {selected && <StatusIcon status={stepStatus(selected)} />}
+              <span className="truncate font-medium">{selected?.name ?? flow.name}</span>
+            </span>
+            <ChevronDown className="text-muted-foreground size-3.5 shrink-0" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="max-h-72 w-72 overflow-y-auto">
+          {flow.steps.map((s) => {
+            const st = stepStatus(s)
+            return (
+              <DropdownMenuItem key={s.key} onSelect={() => useUI.getState().selectStep(s)}>
+                <StatusIcon status={st} />
+                <span className={cn("min-w-0 flex-1 truncate", st === "applied" && "text-muted-foreground")}>{s.name}</span>
+                {s.scope === "local" && <span className="text-muted-foreground text-[10px]">{t("scope.local")}</span>}
+              </DropdownMenuItem>
+            )
+          })}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="size-7 shrink-0"
+        disabled={!next}
+        aria-label={t("compact.next")}
+        title={t("compact.next")}
+        onClick={() => next && useUI.getState().selectStep(next)}
+      >
+        <ChevronRight className="size-4" />
+      </Button>
+      {hotkey.enabled ? (
+        <span
+          className="bg-input-surface text-input-accent border-input-border inline-flex h-7 shrink-0 items-center gap-1 rounded border px-1.5 font-mono text-[10px] font-semibold"
+          title={t("hotkey.armed", { combo: hotkey.combo || "Ctrl+Shift+Space" })}
+        >
+          <Keyboard className="size-3" />
+          <span className="sr-only">{t("hotkey.armed", { combo: hotkey.combo || "Ctrl+Shift+Space" })}</span>
+        </span>
+      ) : (
+        left > 0 && <span className="text-muted-foreground shrink-0 px-1 text-[11px] tabular-nums">{t("compact.left", { n: left })}</span>
+      )}
     </div>
   )
 }
@@ -85,6 +161,7 @@ export function FlowScreen() {
 function ClipboardBanner({ flow, activeStep }: { flow: Flow; activeStep?: Step }) {
   const t = useT()
   const item = useUI((s) => s.clipboard)
+  const lastFlash = useUI((s) => s.lastFlash)
   if (!item) return null
 
   const otherStep = item.stepKey !== activeStep?.key || item.flow !== flow.name
@@ -114,10 +191,11 @@ function ClipboardBanner({ flow, activeStep }: { flow: Flow; activeStep?: Step }
       role="status"
       aria-live="polite"
       className={cn(
-        "flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-b px-3 py-1.5 text-xs",
+        "relative flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 overflow-hidden border-b px-3 py-1.5 text-xs",
         otherStep ? "bg-pending/10 border-pending/30" : "bg-muted/60",
       )}
     >
+      {lastFlash && <span key={lastFlash.seq} aria-hidden="true" className="field-copy-flash pointer-events-none absolute inset-0" />}
       <span className="text-muted-foreground flex items-center gap-1.5 font-medium">
         <ClipboardCheck className="size-3.5 shrink-0" />
         <span className="max-sm:sr-only">{t("clipboard.now")}</span>
@@ -254,58 +332,24 @@ function guide(t: T, s: Step): string[] {
   return [t("guide.paste", { name: s.name })]
 }
 
-function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
+function StepDetail({ flow, step, compact }: { flow: Flow; step: Step; compact: boolean }) {
   const t = useT()
   const { stepKey, field: chosen } = useUI()
   const copied = useUI((s) => s.copiedFields[step.key])
-  const copyingRef = useRef(false)
+  const lastFlash = useUI((s) => s.lastFlash)
+  const boundaryWarned = useUI((s) => s.boundaryWarned)
+  const hotkeyCombo = useData((s) => s.hotkey.combo || "Ctrl+Shift+Space")
   const [confirming, setConfirming] = useState(false)
-  const [flash, setFlash] = useState<{ index: number; seq: number } | null>(null)
+  const [showCode, setShowCode] = useState(false)
   const status = stepStatus(step)
   const index = stepKey === step.key && step.fields[chosen] ? chosen : step.start
   const field = step.fields[index]
   const instructions = guide(t, step)
   const upcoming = nextStep(flow, step.key)
+  const flash = lastFlash?.stepKey === step.key ? { index: lastFlash.index, seq: lastFlash.seq } : null
+  const isBoundaryPaused = boundaryWarned === `${step.key}:${index}`
 
-  const copy = async (i: number, bootstrap = false) => {
-    if (copyingRef.current) return
-    copyingRef.current = true
-    try {
-      const f = step.fields[i]
-      const res = await api.copyField(step.key, i, bootstrap)
-      if (res.stubbed > 0) toast.warning(t("step.stubbed", { n: res.stubbed }))
-      else if (res.issues) toast.warning(t("step.issues", { issues: res.issues }))
-      const ui = useUI.getState()
-      ui.markFieldCopied(step.key, i)
-      const meta = fieldGroupMeta(step, i)
-      ui.setClipboard({
-        flow: flow.name,
-        stepKey: step.key,
-        stepName: step.name,
-        stepKind: step.kind,
-        fieldIndex: i,
-        label: f.label,
-        value: f.value,
-        code: f.code,
-        groupPos: meta.pos > 0 ? meta.pos : undefined,
-        groupTotal: meta.total > 0 ? meta.total : undefined,
-      })
-      setFlash((prev) => ({ index: i, seq: (prev?.seq ?? 0) + 1 }))
-      if (res.next >= 0) {
-        useUI.setState({ stepKey: step.key, field: res.next })
-        return
-      }
-      // Stay on the current step so the title on screen always matches what's in the clipboard.
-      useUI.setState({ stepKey: step.key, field: i })
-      if (!nextStep(flow, step.key)) {
-        toast.success(t("step.allCopied"))
-      }
-    } catch (err) {
-      toast.error(t("error.copy"), { description: errorText(err) })
-    } finally {
-      copyingRef.current = false
-    }
-  }
+  const copy = (i: number, bootstrap = false) => copyStepField(flow, step, i, bootstrap)
 
   const usePAD = async () => {
     setConfirming(false)
@@ -318,27 +362,27 @@ function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
 
   return (
     <section className="min-h-0 min-w-0 flex-1 overflow-y-auto" aria-label={step.name}>
-      <div className="grid w-full grid-cols-1 gap-5 p-6">
+      <div className={cn("grid w-full grid-cols-1", compact ? "gap-3 p-3.5" : "gap-5 p-6")}>
         <header className="grid gap-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="selectable min-w-0 text-lg font-semibold break-words">{step.name}</h1>
+            <h1 className={cn("selectable min-w-0 font-semibold break-words", compact ? "text-base" : "text-lg")}>{step.name}</h1>
             <StatusLabel status={status} />
           </div>
           <p className="text-muted-foreground text-xs">
             {t(step.kind === "variable" ? (step.direction === "output" ? "kind.output" : "kind.input") : `kind.${step.kind}`)}
             {step.scope && ` · ${t(`scope.${step.scope}`)}`}
           </p>
-          {step.description && step.kind !== "variable" && <p className="selectable mt-1">{step.description}</p>}
+          {!compact && step.description && step.kind !== "variable" && <p className="selectable mt-1">{step.description}</p>}
         </header>
 
         {instructions.length > 1 ? (
-          <ol className="grid list-decimal gap-1 pl-5">
+          <ol className={cn("grid list-decimal gap-1 pl-5", compact && "text-xs")}>
             {instructions.map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ol>
         ) : (
-          <p>{instructions[0]}</p>
+          <p className={cn(compact && "text-xs")}>{instructions[0]}</p>
         )}
 
         {step.mistake && <MistakeCallout step={step} />}
@@ -347,12 +391,12 @@ function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
         <div className="flex flex-wrap items-center gap-2">
           {status === "conflict" ? (
             <>
-              <Button onClick={() => void copy(step.start)}>
+              <Button className={cn(compact && "w-full justify-center")} onClick={() => void copy(step.start)}>
                 <Copy />
                 {t("step.keepLocal")}
               </Button>
               {step.hasCode && (
-                <Button variant="outline" onClick={() => setConfirming(true)}>
+                <Button variant="outline" className={cn(compact && "w-full justify-center")} onClick={() => setConfirming(true)}>
                   {t("step.usePad")}
                 </Button>
               )}
@@ -360,22 +404,22 @@ function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
           ) : status === "copied" ? (
             <>
               {upcoming && (
-                <Button size="lg" onClick={() => useUI.getState().selectStep(upcoming)}>
+                <Button size="lg" className={cn(compact && "w-full justify-center")} onClick={() => useUI.getState().selectStep(upcoming)}>
                   {t("step.nextStep", { name: upcoming.name })}
                 </Button>
               )}
               {step.hasCode && (
-                <Button variant="outline" onClick={() => void copy(step.fields.length - 1)}>
+                <Button variant="outline" className={cn(compact && "w-full justify-center")} onClick={() => void copy(step.fields.length - 1)}>
                   <Copy />
                   {t("step.copyAgain")}
                 </Button>
               )}
             </>
           ) : status === "pending" && field ? (
-            <PrimaryCopyButton step={step} index={index} field={field} onCopy={() => void copy(index)} />
+            <PrimaryCopyButton step={step} index={index} field={field} compact={compact} onCopy={() => void copy(index)} />
           ) : (
             step.hasCode && (
-              <Button variant="outline" onClick={() => void copy(step.fields.length - 1)}>
+              <Button variant="outline" className={cn(compact && "w-full justify-center")} onClick={() => void copy(step.fields.length - 1)}>
                 <Copy />
                 {t("step.copyAgain")}
               </Button>
@@ -393,8 +437,26 @@ function StepDetail({ flow, step }: { flow: Flow; step: Step }) {
           )}
         </div>
 
+        {isBoundaryPaused && (
+          <p role="alert" className="border-output-border bg-output-surface text-output-accent flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium">
+            <AlertTriangle className="size-3.5 shrink-0" />
+            {t("hotkey.boundaryBanner", { combo: hotkeyCombo })}
+          </p>
+        )}
+
         <Fields step={step} active={status === "pending" ? index : -1} copied={copied} flash={flash} onCopy={(i) => void copy(i)} />
-        {step.hasCode && <Preview step={step} />}
+        {step.hasCode &&
+          (compact ? (
+            <div className="grid gap-2">
+              <Button variant="ghost" size="sm" className="justify-self-start px-2 text-xs" onClick={() => setShowCode((v) => !v)}>
+                <Code2 className="size-3.5" />
+                {t(showCode ? "compact.hideCode" : "compact.showCode")}
+              </Button>
+              {showCode && <Preview step={step} />}
+            </div>
+          ) : (
+            <Preview step={step} />
+          ))}
       </div>
 
       <Dialog open={confirming} onOpenChange={setConfirming}>
@@ -419,17 +481,20 @@ function PrimaryCopyButton({
   step,
   index,
   field,
+  compact,
   onCopy,
 }: {
   step: Step
   index: number
   field: Field
+  compact: boolean
   onCopy: () => void
 }) {
   const t = useT()
+  const width = compact ? "w-full justify-center text-center" : ""
   if (field.code) {
     return (
-      <Button size="lg" onClick={onCopy}>
+      <Button size="lg" className={width} onClick={onCopy}>
         <Copy />
         {t("step.copyCode", { name: step.name })}
       </Button>
@@ -441,7 +506,7 @@ function PrimaryCopyButton({
     return (
       <Button
         size="lg"
-        className="border-input-border bg-input-surface text-input-accent hover:bg-input-surface/80 border font-semibold"
+        className={cn("border-input-border bg-input-surface text-input-accent hover:bg-input-surface/80 border font-semibold", width)}
         variant="outline"
         onClick={onCopy}
       >
@@ -455,7 +520,7 @@ function PrimaryCopyButton({
     return (
       <Button
         size="lg"
-        className="border-output-border bg-output-surface text-output-accent hover:bg-output-surface/80 border font-semibold"
+        className={cn("border-output-border bg-output-surface text-output-accent hover:bg-output-surface/80 border font-semibold", width)}
         variant="outline"
         onClick={onCopy}
       >
@@ -468,7 +533,7 @@ function PrimaryCopyButton({
   }
 
   return (
-    <Button size="lg" onClick={onCopy}>
+    <Button size="lg" className={width} onClick={onCopy}>
       <Copy />
       {t("step.copyValue", { field: fieldLabel(t, field.label), value: field.value })}
     </Button>

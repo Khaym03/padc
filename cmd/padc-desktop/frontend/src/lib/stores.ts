@@ -1,6 +1,6 @@
 import { create } from "zustand"
 
-import type { Bootstrap, Flow, Preferences, Snapshot, Step, UpdateStatus } from "./api"
+import type { Bootstrap, Field, Flow, HotkeyStatus, Preferences, Snapshot, Step, UpdateStatus } from "./api"
 
 export type Screen = "flow" | "check" | "actions" | "connections" | "settings"
 
@@ -10,10 +10,12 @@ interface DataStore {
   version: string
   preferences: Preferences
   cli: Bootstrap["cli"]
+  hotkey: HotkeyStatus
   snapshot: Snapshot
   start: (b: Bootstrap) => void
   setSnapshot: (s: Snapshot) => void
   setPreferences: (p: Preferences) => void
+  setHotkey: (h: HotkeyStatus) => void
 }
 
 export const useData = create<DataStore>()((set) => ({
@@ -21,6 +23,7 @@ export const useData = create<DataStore>()((set) => ({
   version: "",
   preferences: { language: "es", theme: "system", subflow_scope: "global", onboarded: false },
   cli: { installed: false, path: "" },
+  hotkey: { supported: false, enabled: false, combo: "" },
   snapshot: {
     revision: 0,
     flowsDir: "",
@@ -35,11 +38,13 @@ export const useData = create<DataStore>()((set) => ({
       version: b.version,
       preferences: b.preferences,
       cli: b.cli,
+      hotkey: b.hotkey,
       // An event may have arrived while the first call was in flight.
       snapshot: b.snapshot.revision >= cur.snapshot.revision ? b.snapshot : cur.snapshot,
     })),
   setSnapshot: (snapshot) => set((cur) => (snapshot.revision > cur.snapshot.revision ? { snapshot } : cur)),
   setPreferences: (preferences) => set({ preferences }),
+  setHotkey: (hotkey) => set({ hotkey }),
 }))
 
 export const useUpdate = create<UpdateStatus>()(() => ({ state: "idle", percent: 0 }))
@@ -57,6 +62,19 @@ export interface ClipboardItem {
   groupTotal?: number
 }
 
+export interface SavedWindowState {
+  width: number
+  height: number
+  maximised: boolean
+  wasPinned: boolean
+}
+
+export interface FlashEvent {
+  stepKey: string
+  index: number
+  seq: number
+}
+
 /** What the user is looking at. */
 interface UIStore {
   screen: Screen
@@ -67,6 +85,11 @@ interface UIStore {
   adding: boolean
   copiedFields: Record<string, number[]>
   clipboard: ClipboardItem | null
+  pinned: boolean
+  compact: boolean
+  savedWindow: SavedWindowState | null
+  boundaryWarned: string | null
+  lastFlash: FlashEvent | null
   go: (screen: Screen) => void
   openFlow: (name: string) => void
   selectStep: (step: Pick<Step, "key" | "start">) => void
@@ -75,6 +98,11 @@ interface UIStore {
   setAdding: (v: boolean) => void
   markFieldCopied: (stepKey: string, field: number) => void
   setClipboard: (item: ClipboardItem | null) => void
+  setPinned: (v: boolean) => void
+  setCompact: (v: boolean) => void
+  setSavedWindow: (s: SavedWindowState | null) => void
+  setBoundaryWarned: (key: string | null) => void
+  triggerFlash: (stepKey: string, index: number) => void
 }
 
 export const useUI = create<UIStore>()((set) => ({
@@ -86,9 +114,14 @@ export const useUI = create<UIStore>()((set) => ({
   adding: false,
   copiedFields: {},
   clipboard: null,
+  pinned: false,
+  compact: false,
+  savedWindow: null,
+  boundaryWarned: null,
+  lastFlash: null,
   go: (screen) => set({ screen }),
-  openFlow: (flow) => set({ flow, stepKey: "", field: 0, screen: "flow", adding: false }),
-  selectStep: (s) => set({ stepKey: s.key, field: s.start }),
+  openFlow: (flow) => set({ flow, stepKey: "", field: 0, screen: "flow", adding: false, boundaryWarned: null }),
+  selectStep: (s) => set({ stepKey: s.key, field: s.start, boundaryWarned: null }),
   setField: (field) => set({ field }),
   setOnlyPending: (onlyPending) => set({ onlyPending }),
   setAdding: (adding) => set({ adding }),
@@ -99,6 +132,11 @@ export const useUI = create<UIStore>()((set) => ({
       return { copiedFields: { ...cur.copiedFields, [stepKey]: [...existing, field] } }
     }),
   setClipboard: (clipboard) => set({ clipboard }),
+  setPinned: (pinned) => set({ pinned }),
+  setCompact: (compact) => set({ compact }),
+  setSavedWindow: (savedWindow) => set({ savedWindow }),
+  setBoundaryWarned: (boundaryWarned) => set({ boundaryWarned }),
+  triggerFlash: (stepKey, index) => set((cur) => ({ lastFlash: { stepKey, index, seq: (cur.lastFlash?.seq ?? 0) + 1 } })),
 }))
 
 export function fieldGroupMeta(
@@ -164,4 +202,38 @@ export function nextStep(flow: Flow, key: string): Step | undefined {
   const at = flow.steps.findIndex((s) => s.key === key)
   const ordered = [...flow.steps.slice(at + 1), ...flow.steps.slice(0, Math.max(at, 0))]
   return ordered.find((s) => s.pending && !s.copied)
+}
+
+export type HotkeyAction =
+  | { type: "none" }
+  | { type: "advance"; nextStep: Step }
+  | { type: "allDone" }
+  | { type: "boundaryPause"; boundaryKey: string; field: Field; pos: number; total: number }
+  | { type: "copy"; fieldIndex: number }
+
+/** Decides what the global copy-next hotkey should do without silently crossing Input -> Output or overwriting clipboard on advance. */
+export function planHotkeyAction(
+  flow: Flow | undefined,
+  step: Step | undefined,
+  fieldIndex: number,
+  boundaryWarned: string | null,
+): HotkeyAction {
+  if (!flow || !step) return { type: "none" }
+  const status = stepStatus(step)
+  if (status === "copied" || status === "applied" || status === "newer") {
+    const next = nextStep(flow, step.key)
+    return next ? { type: "advance", nextStep: next } : { type: "allDone" }
+  }
+  const idx = step.fields[fieldIndex] ? fieldIndex : step.start
+  const field = step.fields[idx]
+  if (!field) return { type: "none" }
+  if (status === "conflict") {
+    return { type: "copy", fieldIndex: step.start }
+  }
+  const boundaryKey = `${step.key}:${idx}`
+  if (isSwitchingToOutputs(step, idx) && boundaryWarned !== boundaryKey) {
+    const meta = fieldGroupMeta(step, idx)
+    return { type: "boundaryPause", boundaryKey, field, pos: meta.pos, total: meta.total }
+  }
+  return { type: "copy", fieldIndex: idx }
 }

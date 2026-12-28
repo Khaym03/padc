@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { Flow, Snapshot, Step } from "./api"
-import { currentStep, fieldGroupMeta, isSwitchingToOutputs, nextStep, stepStatus, useData, useUI } from "./stores"
+import { currentStep, fieldGroupMeta, isSwitchingToOutputs, nextStep, planHotkeyAction, stepStatus, useData, useUI } from "./stores"
 
 const step = (key: string, over: Partial<Step> = {}): Step => ({
   key,
@@ -116,5 +116,35 @@ describe("clipboard and field grouping helpers", () => {
       ],
     })
     expect(isSwitchingToOutputs(outOnly, 0)).toBe(false)
+  })
+})
+
+describe("planHotkeyAction", () => {
+  const localStep = step("SF_Local", {
+    fields: [
+      { label: "Name", value: "SF_Local", code: false, ref: false, status: "synced" },
+      { label: "Input", value: "Cfg", code: false, ref: false },
+      { label: "Output", value: "Result", code: false, ref: false },
+      { label: "Code", value: "", code: true, ref: false },
+    ],
+  })
+
+  it("copies normal pending fields and pauses once at Input -> Output boundary", () => {
+    const f = flow([localStep])
+    expect(planHotkeyAction(f, localStep, 1, null)).toEqual({ type: "copy", fieldIndex: 1 })
+
+    const pause = planHotkeyAction(f, localStep, 2, null)
+    expect(pause).toMatchObject({ type: "boundaryPause", boundaryKey: "SF_Local:2", pos: 1, total: 1 })
+
+    // Second press after warning proceeds to copy Output 1.
+    expect(planHotkeyAction(f, localStep, 2, "SF_Local:2")).toEqual({ type: "copy", fieldIndex: 2 })
+  })
+
+  it("advances to the next pending step without overwriting clipboard when current step is copied", () => {
+    const done = step("SF_A", { copied: true })
+    const next = step("SF_B")
+    const f = flow([done, next])
+    expect(planHotkeyAction(f, done, 0, null)).toEqual({ type: "advance", nextStep: next })
+    expect(planHotkeyAction(flow([done]), done, 0, null)).toEqual({ type: "allDone" })
   })
 })
