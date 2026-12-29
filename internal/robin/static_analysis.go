@@ -260,12 +260,12 @@ func AnalyzeFlow(in FlowAnalysisInput) []StaticFinding {
 		}
 	}
 
-	// Rule: Misuse of wait actions (>10 WAIT actions across flow)
+	// Rule: Misuse of wait actions (>10 fixed WAIT actions across flow)
 	if totalWaits > maxWaitActions {
 		findings = append(findings, StaticFinding{
 			RuleID:  "wait-count",
 			Unit:    "(flow)",
-			Message: fmt.Sprintf("el flow tiene %d acciones WAIT (límite recomendado: %d)", totalWaits, maxWaitActions),
+			Message: fmt.Sprintf("el flow tiene %d acciones WAIT fijas (límite recomendado: %d)", totalWaits, maxWaitActions),
 		})
 	}
 
@@ -597,9 +597,13 @@ func analyzeUnit(
 			}
 		}
 
-		// Check WAIT actions & hardcoded immense wait times (>600s).
+		// Check blind WAIT <seconds> actions & hardcoded immense wait times (>600s).
+		// Event-driven waits `WAIT (Module.Action...) [FOR timeout]` are recommended by PAD best practices
+		// and must not count toward the blind wait limit.
 		if hasKeyword(trimmed, "WAIT") {
-			waitCount++
+			if !strings.HasPrefix(strings.TrimSpace(trimmed[len("WAIT"):]), "(") {
+				waitCount++
+			}
 			if m := reHardWait.FindStringSubmatch(trimmed); len(m) == 2 {
 				if secs, err := strconv.ParseFloat(m[1], 64); err == nil && secs > maxHardWaitSec {
 					findings = append(findings, StaticFinding{

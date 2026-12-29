@@ -545,3 +545,47 @@ func TestEmptyObjectPropertyRead_GuardedNoFalsePositive(t *testing.T) {
 		t.Fatalf("expected intra-unit empty-object-property-read, got: %+v", intraFindings)
 	}
 }
+
+func TestAnalyzeFlowWaitCountIgnoresEventWaits(t *testing.T) {
+	// 6 fixed WAITs + 12 event-driven WAIT (...) must NOT trigger wait-count.
+	var mixed []string
+	for range 6 {
+		mixed = append(mixed, "WAIT 2")
+	}
+	for range 4 {
+		mixed = append(mixed,
+			"WAIT (WebAutomation.WaitForWebPageContent.WebPageToContainText BrowserInstance: Browser Text: $'''OK''') FOR 30",
+			"WAIT (File.WaitForFile.Created File: $'''C:\\tmp\\out.xlsx''') FOR 30",
+			"WAIT (UIAutomation.WaitForWindow.ToOpen Window: appmask['Win']) FOR 30",
+		)
+	}
+	mixedFindings := AnalyzeFlow(FlowAnalysisInput{
+		Units: []AnalysisUnit{{Name: "Main", IsMain: true, Code: strings.Join(mixed, "\n")}},
+	})
+	for _, f := range mixedFindings {
+		if f.RuleID == "wait-count" {
+			t.Fatalf("did NOT expect wait-count for 6 fixed + 12 event waits, got: %+v", f)
+		}
+	}
+
+	// 11 fixed WAITs MUST trigger wait-count.
+	var blind []string
+	for range 11 {
+		blind = append(blind, "WAIT 1")
+	}
+	blindFindings := AnalyzeFlow(FlowAnalysisInput{
+		Units: []AnalysisUnit{{Name: "Main", IsMain: true, Code: strings.Join(blind, "\n")}},
+	})
+	found := false
+	for _, f := range blindFindings {
+		if f.RuleID == "wait-count" {
+			found = true
+			if !strings.Contains(f.Message, "11") || !strings.Contains(f.Message, "fijas") {
+				t.Errorf("unexpected wait-count message: %q", f.Message)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected wait-count for 11 fixed waits, got: %+v", blindFindings)
+	}
+}
