@@ -287,18 +287,22 @@ func ParseAction(s string) ParsedAction {
 
 	inQ := false
 	for i := 0; i < len(rest); i++ {
-		if rest[i] == '\'' {
-			if inQ && i+1 < len(rest) && rest[i+1] == '\'' {
+		if inQ {
+			if rest[i] == '\\' && i+1 < len(rest) {
 				i++
 				continue
 			}
-			if inQ && i > 0 && rest[i-1] == '\\' {
-				continue
+			if rest[i] == '\'' {
+				if i+1 < len(rest) && rest[i+1] == '\'' {
+					i++
+					continue
+				}
+				inQ = false
 			}
-			inQ = !inQ
 			continue
 		}
-		if inQ {
+		if rest[i] == '\'' {
+			inQ = true
 			continue
 		}
 		if i+1 < len(rest) && rest[i] == '=' && rest[i+1] == '>' {
@@ -362,14 +366,22 @@ func ParseAction(s string) ParsedAction {
 	braceDepth := 0
 	for i := 0; i < len(noOut); i++ {
 		ch := noOut[i]
-		if ch == '\'' {
-			if inQ && i > 0 && noOut[i-1] == '\\' {
+		if inQ {
+			if ch == '\\' && i+1 < len(noOut) {
+				i++
 				continue
 			}
-			inQ = !inQ
+			if ch == '\'' {
+				if i+1 < len(noOut) && noOut[i+1] == '\'' {
+					i++
+					continue
+				}
+				inQ = false
+			}
 			continue
 		}
-		if inQ {
+		if ch == '\'' {
+			inQ = true
 			continue
 		}
 		switch ch {
@@ -461,14 +473,22 @@ func findMatchingParen(s string, openIdx int) int {
 	depth := 0
 	inQ := false
 	for i := openIdx; i < len(s); i++ {
-		if s[i] == '\'' {
-			if inQ && i > 0 && s[i-1] == '\\' {
+		if inQ {
+			if s[i] == '\\' && i+1 < len(s) {
+				i++
 				continue
 			}
-			inQ = !inQ
+			if s[i] == '\'' {
+				if i+1 < len(s) && s[i+1] == '\'' {
+					i++
+					continue
+				}
+				inQ = false
+			}
 			continue
 		}
-		if inQ {
+		if s[i] == '\'' {
+			inQ = true
 			continue
 		}
 		if s[i] == '(' {

@@ -273,3 +273,73 @@ External.RunFlow FlowId: 'ac98b9f1-fae7-4db8-8623-0c7d16994fa2' WaitToComplete: 
 		t.Fatalf("expected undefined-variable for MissingVar, got: %+v", resMissing.Diagnostics)
 	}
 }
+
+func TestCheckUnitEscapedQuoteBeforeClosingQuote(t *testing.T) {
+	idx, err := kb.LoadEmbedded()
+	if err != nil {
+		t.Fatalf("kb.LoadEmbedded() error = %v", err)
+	}
+
+	script := "WebAutomation.GetDetailsOfElement BrowserInstance: Browser Control: appmask['Web Page \\'h ... AAAAAIcQJw\\'']['Nro_doc_seq'] AttributeName: $'''Own Text''' AttributeValue=> Secuencial_Inicial\n"
+	res := robin.CheckUnit(script, idx, robin.CheckOptions{
+		Unit:      "IR_A_Obtener_sequencial",
+		KnownVars: []string{"Browser"},
+	})
+	if res.ErrorCount != 0 {
+		t.Fatalf("expected 0 errors for escaped quote before closing quote, got: %+v", res.Diagnostics)
+	}
+
+	vars := robin.ExtractFlowVars(script, idx)
+	foundOut := false
+	for _, v := range vars {
+		if strings.EqualFold(v, "Secuencial_Inicial") {
+			foundOut = true
+			break
+		}
+	}
+	if !foundOut {
+		t.Fatalf("expected Secuencial_Inicial to be extracted as defined var, got: %v", vars)
+	}
+
+	// Direct ParseAction checks for \'], \\'], and '' doubled quotes.
+	cases := []struct {
+		name     string
+		stmt     string
+		wantArgs int
+		wantOut  string
+		wantVar  string
+	}{
+		{
+			name:     "escaped quote before closing quote",
+			stmt:     `WebAutomation.GetDetailsOfElement BrowserInstance: Browser Control: appmask['Web Page \'x\'']['Nro_doc_seq'] AttributeName: "" AttributeValue=> Secuencial_Inicial`,
+			wantArgs: 3,
+			wantOut:  "AttributeValue",
+			wantVar:  "Secuencial_Inicial",
+		},
+		{
+			name:     "escaped backslash before closing quote",
+			stmt:     `WebAutomation.GetDetailsOfElement BrowserInstance: Browser Control: appmask['Web Page \\']['Nro_doc_seq'] AttributeName: "" AttributeValue=> OutVal`,
+			wantArgs: 3,
+			wantOut:  "AttributeValue",
+			wantVar:  "OutVal",
+		},
+		{
+			name:     "doubled quote inside single-quoted literal",
+			stmt:     `WebAutomation.GetDetailsOfElement BrowserInstance: Browser Control: appmask['It''s a page']['Nro_doc_seq'] AttributeName: "" AttributeValue=> OutVal`,
+			wantArgs: 3,
+			wantOut:  "AttributeValue",
+			wantVar:  "OutVal",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pa := robin.ParseAction(tc.stmt)
+			if len(pa.Args) != tc.wantArgs {
+				t.Fatalf("expected %d args, got %d: %+v", tc.wantArgs, len(pa.Args), pa.Args)
+			}
+			if len(pa.Outputs) != 1 || pa.Outputs[0].Name != tc.wantOut || pa.Outputs[0].Var != tc.wantVar {
+				t.Fatalf("expected output %s=>%s, got: %+v", tc.wantOut, tc.wantVar, pa.Outputs)
+			}
+		})
+	}
+}
