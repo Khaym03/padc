@@ -232,3 +232,44 @@ func TestCheckUnitUnsupportedUnaryNot(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckUnitExternalRunFlow(t *testing.T) {
+	idx, err := kb.LoadEmbedded()
+	if err != nil {
+		t.Fatalf("kb.LoadEmbedded() error = %v", err)
+	}
+
+	script := `@@flowname: 'Retenciones_v2'
+External.RunFlow FlowId: 'ac98b9f1-fae7-4db8-8623-0c7d16994fa2' WaitToComplete: True @EmailTo: Email_Ret_To @EmailCC: Email_Ret_Cc @retencionesDir: Ruta_Anio_Destino @Result=> FlowOut
+ON ERROR
+    SET ErrFlag TO True
+END
+`
+	for _, allowCloud := range []bool{false, true} {
+		res := robin.CheckUnit(script, idx, robin.CheckOptions{
+			Unit:                 "Main",
+			KnownVars:            []string{"Email_Ret_To", "Email_Ret_Cc", "Ruta_Anio_Destino"},
+			AllowCloudConnectors: allowCloud,
+		})
+		if res.ErrorCount != 0 {
+			t.Fatalf("AllowCloudConnectors=%v: expected 0 errors for External.RunFlow, got: %+v", allowCloud, res.Diagnostics)
+		}
+	}
+
+	missingVarScript := `@@flowname: 'Retenciones_v2'
+External.RunFlow FlowId: 'ac98b9f1-fae7-4db8-8623-0c7d16994fa2' WaitToComplete: True @EmailTo: MissingVar
+`
+	resMissing := robin.CheckUnit(missingVarScript, idx, robin.CheckOptions{
+		Unit: "Main",
+	})
+	foundUndefined := false
+	for _, d := range resMissing.Diagnostics {
+		if d.Rule == "undefined-variable" && strings.Contains(d.Message, "MissingVar") {
+			foundUndefined = true
+			break
+		}
+	}
+	if !foundUndefined {
+		t.Fatalf("expected undefined-variable for MissingVar, got: %+v", resMissing.Diagnostics)
+	}
+}
