@@ -39,7 +39,7 @@ var (
 	reSingleQuotedLit = regexp.MustCompile(`'(?:\\.|[^'\\])*'`)
 	reCaseOp          = regexp.MustCompile(`(?i)^CASE\s*(=|<>|>=|<=|>|<)`)
 	reElseIfWrapped   = regexp.MustCompile(`(?i)^ELSE IF\s*\((.*)$`)
-	reSimpleControl   = regexp.MustCompile(`(?i)^(ELSE|ELSE IF .* THEN|DEFAULT|NEXT LOOP|EXIT LOOP|EXIT\b.*|THROW ERROR\b.*|LABEL \w+|GOTO \w+|CALL \w+.*)$`)
+	reSimpleControl   = regexp.MustCompile(`(?i)^(ELSE|ELSE IF .* THEN|DEFAULT|NEXT LOOP|EXIT LOOP|EXIT\b.*|THROW ERROR\b.*|LABEL\s+(?:'(?:''|\\.|[^'\\])*'|[\p{L}\p{N}_]+)|GOTO\s+(?:'(?:''|\\.|[^'\\])*'|[\p{L}\p{N}_]+)|CALL\s+(?:'(?:''|\\.|[^'\\])*'|[\p{L}\p{N}_]+)(?:\s+.*)?)$`)
 	reOnErrorNamed    = regexp.MustCompile(`(?i)^ON ERROR\s+([\p{L}_][\p{L}\p{N}_]*)\s*$`)
 	reOnBlockErrAll   = regexp.MustCompile(`(?i)^ON BLOCK ERROR\s+all\s*$`)
 	reOnBlockErrNamed = regexp.MustCompile(`(?i)^ON BLOCK ERROR\s+\S`)
