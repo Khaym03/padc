@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Khaym03/padc/internal/config"
 	"github.com/Khaym03/padc/internal/exporter"
 	"github.com/Khaym03/padc/internal/robin"
 )
@@ -141,24 +142,31 @@ func (s *Service) checkFlow(
 	}
 
 	subParamsByName := make(map[string]exporter.SubflowMeta)
-	if meta, err := readFlowMetaFile(flowDir); err == nil {
-		flowRep.FlowID = meta.FlowID
-		if meta.FlowName != "" {
-			flowRep.FlowName = meta.FlowName
+	addSubflowMeta := func(sm exporter.SubflowMeta) {
+		subParamsByName[strings.ToLower(sm.Name)] = sm
+		san := exporter.SanitizeFileName(sm.Name, sm.Name)
+		subParamsByName[strings.ToLower(san)] = sm
+		if sm.File != "" {
+			base := strings.TrimSuffix(filepath.Base(sm.File), filepath.Ext(sm.File))
+			subParamsByName[strings.ToLower(base)] = sm
 		}
-		for _, sf := range meta.Subflows {
-			subParamsByName[strings.ToLower(sf.Name)] = sf
-			san := exporter.SanitizeFileName(sf.Name, sf.Name)
-			subParamsByName[strings.ToLower(san)] = sf
-			for _, p := range sf.InputParams {
-				addKnown(p)
-			}
-			for _, p := range sf.OutputParams {
-				addKnown(p)
-			}
+		for _, p := range sm.InputParams {
+			addKnown(p)
+		}
+		for _, p := range sm.OutputParams {
+			addKnown(p)
+		}
+	}
+
+	var meta *exporter.FlowMeta
+	if m, err := readFlowMetaFile(flowDir); err == nil {
+		meta = m
+		flowRep.FlowID = m.FlowID
+		if m.FlowName != "" {
+			flowRep.FlowName = m.FlowName
 		}
 		if len(flowArgs) == 0 {
-			for _, a := range meta.Arguments {
+			for _, a := range m.Arguments {
 				addKnown(a.Name)
 				flowArgs = append(flowArgs, robin.FlowArgInfo{
 					Name:            a.Name,
@@ -166,6 +174,44 @@ func (s *Service) checkFlow(
 					HasDefaultValue: a.HasDefaultValue,
 				})
 			}
+		}
+	}
+
+	if contract, ioErr := loadFlowIOContract(flowDir, s.opts.SubflowScope); ioErr == nil {
+		for _, sf := range contract.Subflows {
+			isLocal := sf.Scope == config.ScopeLocal || len(sf.InputParams) > 0 || len(sf.OutputParams) > 0
+			addSubflowMeta(exporter.SubflowMeta{
+				Name:         sf.Name,
+				File:         sf.File,
+				Signature:    sf.Signature,
+				IsGlobal:     !isLocal,
+				InputParams:  sf.InputParams,
+				OutputParams: sf.OutputParams,
+			})
+		}
+		if contract.HasManifest {
+			for _, iv := range contract.Inputs {
+				addKnown(iv.Name)
+			}
+			existingFlowArgs := make(map[string]struct{}, len(flowArgs))
+			for _, a := range flowArgs {
+				existingFlowArgs[strings.ToLower(strings.TrimSpace(a.Name))] = struct{}{}
+			}
+			for _, ov := range contract.Outputs {
+				addKnown(ov.Name)
+				key := strings.ToLower(strings.TrimSpace(ov.Name))
+				if _, exists := existingFlowArgs[key]; !exists {
+					existingFlowArgs[key] = struct{}{}
+					flowArgs = append(flowArgs, robin.FlowArgInfo{
+						Name:      ov.Name,
+						Direction: "Output",
+					})
+				}
+			}
+		}
+	} else if meta != nil {
+		for _, sf := range meta.Subflows {
+			addSubflowMeta(sf)
 		}
 	}
 
