@@ -298,30 +298,70 @@ func exportOne(snap workspace.FlowSnapshot, flowDir string, opts Options) (FlowR
 		}
 	}
 
-	// Optionally remove stale .robin files in subflows/ (never remove untracked locally created files unless -force)
-	if opts.Clean {
-		if entries, err := os.ReadDir(subDir); err == nil {
-			for _, e := range entries {
-				if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".robin") {
-					continue
-				}
-				if _, ok := expectedSubfiles[strings.ToLower(e.Name())]; !ok {
-					relKey := filepath.ToSlash(filepath.Join("subflows", e.Name()))
-					if !opts.Force {
-						if existing, err := os.ReadFile(filepath.Join(subDir, e.Name())); err == nil {
-							if lastSynced, tracked := syncState.UnitHashes[relKey]; !tracked || HashContent(existing) != lastSynced {
-								res.Conflicts = append(res.Conflicts, relKey+" (local-only)")
-								continue
-							}
-						}
-					}
-					if err := os.Remove(filepath.Join(subDir, e.Name())); err == nil {
-						delete(syncState.UnitHashes, relKey)
-						res.FilesRemoved++
-						res.Changed = true
-					}
-				}
+	// Always prune previously exported subflows that were deleted in PAD and have no local edits.
+	// Untracked local-only subflows are preserved (and reported as conflicts only when opts.Clean is set).
+	lookupSyncHash := func(relKey string) (actualKey, hash string, tracked bool) {
+		if h, ok := syncState.UnitHashes[relKey]; ok {
+			return relKey, h, true
+		}
+		for k, h := range syncState.UnitHashes {
+			if strings.EqualFold(k, relKey) {
+				return k, h, true
 			}
+		}
+		return "", "", false
+	}
+
+	if entries, err := os.ReadDir(subDir); err == nil {
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".robin") {
+				continue
+			}
+			if _, ok := expectedSubfiles[strings.ToLower(e.Name())]; ok {
+				continue
+			}
+			relKey := filepath.ToSlash(filepath.Join("subflows", e.Name()))
+			fullPath := filepath.Join(subDir, e.Name())
+			trackedKey, lastSynced, tracked := lookupSyncHash(relKey)
+			if tracked {
+				if !opts.Force {
+					if existing, err := os.ReadFile(fullPath); err == nil && HashContent(existing) != lastSynced {
+						res.Conflicts = append(res.Conflicts, relKey+" (deleted in PAD, modified locally)")
+						continue
+					}
+				}
+				if err := os.Remove(fullPath); err == nil {
+					delete(syncState.UnitHashes, trackedKey)
+					res.FilesRemoved++
+					res.Changed = true
+				}
+				continue
+			}
+
+			// Untracked local-only subflow (never exported from PAD).
+			if opts.Clean && opts.Force {
+				if err := os.Remove(fullPath); err == nil {
+					res.FilesRemoved++
+					res.Changed = true
+				}
+			} else if opts.Clean {
+				res.Conflicts = append(res.Conflicts, relKey+" (local-only)")
+			}
+		}
+	}
+
+	// Drop stale subflows/ entries from sync-state.json that are neither expected nor present on disk.
+	for k := range syncState.UnitHashes {
+		kSlash := filepath.ToSlash(k)
+		if !strings.HasPrefix(strings.ToLower(kSlash), "subflows/") {
+			continue
+		}
+		base := strings.ToLower(filepath.Base(kSlash))
+		if _, ok := expectedSubfiles[base]; ok {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(flowDir, filepath.FromSlash(kSlash))); os.IsNotExist(err) {
+			delete(syncState.UnitHashes, k)
 		}
 	}
 
