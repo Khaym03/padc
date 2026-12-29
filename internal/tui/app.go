@@ -854,9 +854,13 @@ func (a *App) exportCmd(all bool) tea.Cmd {
 		if err != nil {
 			return actionResultMsg{kind: flashError, text: "export failed: " + err.Error()}
 		}
+		msg := fmt.Sprintf("exported %d flow(s) · written=%d conflicts=%d", len(rep.Flows), rep.TotalWritten, rep.TotalConflicts)
+		if rep.TotalRemoved > 0 {
+			msg = fmt.Sprintf("exported %d flow(s) · written=%d removed=%d conflicts=%d", len(rep.Flows), rep.TotalWritten, rep.TotalRemoved, rep.TotalConflicts)
+		}
 		return actionResultMsg{
 			kind:    flashSuccess,
-			text:    fmt.Sprintf("exported %d flow(s) · written=%d conflicts=%d", len(rep.Flows), rep.TotalWritten, rep.TotalConflicts),
+			text:    msg,
 			refresh: true,
 		}
 	}
