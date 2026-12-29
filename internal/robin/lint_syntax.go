@@ -593,7 +593,9 @@ func CheckUnit(text string, catalog ActionCatalog, opts CheckOptions) CheckUnitR
 			reservedIn(st.Line, strings.TrimPrefix(s, pa.ID), "")
 			continue
 		}
-		if strings.EqualFold(pa.ID, "External.RunTestSubflow") || strings.EqualFold(pa.ID, "External.RunTestFlow") {
+		if strings.EqualFold(pa.ID, "External.RunFlow") ||
+			strings.EqualFold(pa.ID, "External.RunTestSubflow") ||
+			strings.EqualFold(pa.ID, "External.RunTestFlow") {
 			lastAction = &ActionSpec{ActionID: pa.ID, Module: "External"}
 			for _, a := range pa.Args {
 				usesIn(st.Line, a.Value)
